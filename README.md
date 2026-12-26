@@ -9,6 +9,14 @@
   tanto para o toque quanto para o controle remoto.
 </p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/vers%C3%A3o-v0.2.15-F5C518?style=flat-square&labelColor=0B1226" alt="Versão v0.2.15">
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&labelColor=0B1226" alt="Android 7.0 ou mais novo">
+  <img src="https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-4C9AFF?style=flat-square&labelColor=0B1226" alt="Licença AGPL-3.0">
+  <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=flat-square&labelColor=0B1226" alt="Kotlin e Compose">
+  <img src="https://img.shields.io/badge/Media3-%2B%20mpv-FF8A3D?style=flat-square&labelColor=0B1226" alt="Media3 e mpv">
+</p>
+
 O Night Air não vem com listas nem conteúdo: você cadastra as suas listas,
 com o nome que quiser, e o aplicativo organiza tudo em seções próprias.
 
