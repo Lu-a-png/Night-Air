@@ -198,6 +198,17 @@ fun PlayerScreen(
         )
     }
     var estado by remember { mutableStateOf("preparando…") }
+    // Troca manual de motor: se o novo não tocar e o anterior
+    // estava tocando, volta sozinho pra ele e avisa (v0.2.19).
+    var motorQueTocou by remember { mutableStateOf<Motor?>(null) }
+    var voltarParaMotor by remember { mutableStateOf<Motor?>(null) }
+    var avisoMotor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(estado, motor) {
+        if (estado == "tocando") {
+            motorQueTocou = motor
+            avisoMotor = null
+        }
+    }
     var terminou by remember { mutableStateOf(false) }
     var contagemProximo by remember { mutableIntStateOf(8) }
     var proximoCancelado by remember { mutableStateOf(false) }
@@ -331,6 +342,20 @@ fun PlayerScreen(
         ultimoErro = mensagem
         indiceFonte = indiceFonte.coerceIn(0, fontes.lastIndex)
         tentativas += indiceFonte to motor
+        val alvoVolta = voltarParaMotor
+        if (!semReceita && !falhaResolucao && alvoVolta != null &&
+            alvoVolta != motor && motorQueTocou == alvoVolta
+        ) {
+            voltarParaMotor = null
+            avisoMotor = "Não tocou neste motor — voltei pro " +
+                (if (alvoVolta == Motor.MEDIA3) "Media3" else "mpv") +
+                ", que estava tocando."
+            tentativas.clear()
+            fontesTentadas.remove(indiceFonte)
+            motor = alvoVolta
+            if (resolvida == null) tentativaManual++
+            return
+        }
         when {
             semReceita -> {
                 val astro = fonte?.astro ?: "Fonte"
@@ -514,7 +539,9 @@ fun PlayerScreen(
         atividade?.requestedOrientation = if (telaCheia) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            // Sensor de verdade: UNSPECIFIED mantinha a última
+            // orientação e o app ficava deitado com o celular em pé.
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
         }
     }
@@ -1055,8 +1082,23 @@ fun PlayerScreen(
                 Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        detectTapGestures {
-                            if (controlesVisiveis) {
+                        detectTapGestures { toque ->
+                            // Centro do vídeo = pausar/retomar na
+                            // hora (v0.2.19): antes o primeiro
+                            // toque só abria as opções e o clique
+                            // pra pausar não pausava. Fora do
+                            // centro, tocar mostra/esconde.
+                            val centroX = size.width / 2f
+                            val centroY = size.height / 2f
+                            val raioX = size.width * 0.20f
+                            val raioY = size.height * 0.28f
+                            val noCentro =
+                                kotlin.math.abs(toque.x - centroX) <= raioX &&
+                                    kotlin.math.abs(toque.y - centroY) <= raioY
+                            if (noCentro) {
+                                alternarPausa()
+                                mostrarControles(focarPausa = ehTv)
+                            } else if (controlesVisiveis) {
                                 esconderControles()
                             } else {
                                 mostrarControles(focarPausa = ehTv)
@@ -1069,7 +1111,8 @@ fun PlayerScreen(
             // grande no meio, +10; progresso e tempos na base.
             if (!emPip && controlesVisiveis) {
                 Row(
-                    Modifier.align(Alignment.Center),
+                    Modifier.align(Alignment.Center)
+                        .padding(bottom = if (deitado) 110.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(36.dp),
                 ) {
@@ -1175,7 +1218,7 @@ fun PlayerScreen(
                     }
                 }
             }
-            if (pedido.aoVivo) {
+            if (pedido.aoVivo && !(deitado && controlesVisiveis)) {
                 Box(
                     Modifier
                         .align(Alignment.BottomStart)
@@ -1199,12 +1242,17 @@ fun PlayerScreen(
                     )
                 }
             }
-            if (pausado) {
+            if (pausado && !controlesVisiveis) {
                 Box(
                     Modifier
                         .align(Alignment.Center)
+                        .padding(bottom = if (deitado) 110.dp else 0.dp)
                         .size(72.dp)
-                        .background(NightCores.Destaque, CircleShape),
+                        .background(NightCores.Destaque, CircleShape)
+                        .clickable {
+                            alternarPausa()
+                            mostrarControles(focarPausa = ehTv)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icones.Play, contentDescription = "Tocar",
@@ -1219,15 +1267,19 @@ fun PlayerScreen(
         // atrás das barras, e sem isso título/voltar entravam
         // colados na barra de notificação ao tocar (v0.2.12).
         // Reservar sempre = sem salto quando as barras somem.
-        if (!emPip && controlesVisiveis) Row(
+        if (!emPip && controlesVisiveis && deitado) Row(
             Modifier
                 .align(Alignment.TopCenter)
                 .onFocusChanged { focoTopo = it.hasFocus }
                 .fillMaxWidth()
-                .background(NightCores.Fundo.copy(alpha = 0.72f))
+                .background(NightCores.Fundo.copy(alpha = 0.92f))
+                // Toque na faixa não cai pra camada do vídeo
+                // (não esconde os controles nem pausa sem querer).
+                .pointerInput(Unit) { detectTapGestures { } }
                 .then(
                     if (reservarBarras) Modifier.windowInsetsPadding(
                         InsetsCompose.statusBarsIgnoringVisibility
+                            .union(InsetsCompose.navigationBarsIgnoringVisibility)
                             .union(InsetsCompose.displayCutout),
                     ) else Modifier,
                 )
@@ -1272,6 +1324,28 @@ fun PlayerScreen(
             )
         }
 
+        // Em pé: só o voltar sobre o vídeo — título/fonte/motor
+        // aparecem uma vez só, embaixo (sem duplicar 3x).
+        if (!emPip && controlesVisiveis && !deitado) Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .then(
+                    if (reservarBarras) Modifier.windowInsetsPadding(
+                        InsetsCompose.statusBarsIgnoringVisibility
+                            .union(InsetsCompose.displayCutout),
+                    ) else Modifier,
+                )
+                .padding(8.dp)
+                .size(48.dp)
+                .background(NightCores.Fundo.copy(alpha = 0.72f), FormaPilula)
+                .focoDpad(FormaPilula)
+                .clickable { aoVoltar() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icones.Voltar, contentDescription = "Voltar",
+                tint = NightCores.Texto, modifier = Modifier.size(26.dp))
+        }
+
         // Parte de baixo: deitado é faixa sobreposta ao vídeo;
         // em pé ocupa o espaço abaixo do vídeo.
         if (!emPip && controlesVisiveis) Column(
@@ -1281,7 +1355,11 @@ fun PlayerScreen(
                 .fillMaxWidth()
                 .then(
                     if (deitado) {
-                        Modifier.background(NightCores.Fundo.copy(alpha = 0.78f))
+                        Modifier
+                            .background(NightCores.Fundo.copy(alpha = 0.94f))
+                            .pointerInput(Unit) {
+                                detectTapGestures { }
+                            }
                     } else {
                         Modifier
                             .fillMaxHeight()
@@ -1299,10 +1377,15 @@ fun PlayerScreen(
                     ) else Modifier,
                 )
                 .then(
-                    if (!deitado) {
-                        Modifier.verticalScroll(rememberScrollState())
-                    } else {
+                    if (deitado) {
+                        // Deitado a faixa rola dentro de um teto:
+                        // cartão de erro/painel nunca esmaga as
+                        // ações nem ocupa a tela toda.
                         Modifier
+                            .heightIn(max = maxHeight * 0.84f)
+                            .verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier.verticalScroll(rememberScrollState())
                     },
                 )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1332,7 +1415,7 @@ fun PlayerScreen(
                     .fillMaxWidth()
                     .padding(top = if (deitado) 0.dp else 12.dp)
                     .background(NightCores.Painel, FormaCard)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = if (deitado) 8.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1341,15 +1424,8 @@ fun PlayerScreen(
                         .background(NightCores.Destaque, CircleShape),
                 )
                 Text(
-                    "Fonte ${indiceFonte + 1}/${fontes.size} · " +
-                        fonte?.astro.orEmpty() +
-                        (fonte?.audio?.let {
-                            " · " + if (it == "dub") {
-                                "Dublado"
-                            } else {
-                                "Legendado"
-                            }
-                        } ?: "") +
+                    (fonte?.let { rotuloFonte(it, !pedido.aoVivo) }
+                        ?: "") +
                         " · ${if (motor == Motor.MEDIA3) "Media3" else "mpv"}",
                     color = NightCores.Texto,
                     fontWeight = FontWeight.SemiBold,
@@ -1373,24 +1449,41 @@ fun PlayerScreen(
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                 )
             }
+            avisoMotor?.let { aviso ->
+                Text(
+                    aviso,
+                    color = NightCores.Destaque,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
             // Fonte falhou (folha): só quando nenhuma tocou de
             // verdade — nomeia, e oferece motor/próxima/todas.
             val nenhumaTocou = estado.contains("nenhuma") ||
                 estado.contains("não tocou")
             if (nenhumaTocou && !terminou) {
                 Column(
-                    Modifier.fillMaxWidth().padding(top = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.fillMaxWidth()
+                        .padding(top = if (deitado) 6.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (deitado) 6.dp else 10.dp,
+                    ),
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
                             .background(NightCores.Painel, FormaCard)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(
+                                horizontal = 16.dp,
+                                vertical = if (deitado) 8.dp else 14.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(
+                            if (deitado) 2.dp else 6.dp,
+                        ),
                     ) {
                         Text(
-                            "Fonte ${indiceFonte + 1} · " +
-                                "${fonte?.astro.orEmpty()} não respondeu",
+                            (fonte?.let {
+                                rotuloFonte(it, !pedido.aoVivo)
+                            } ?: "") + " não respondeu",
                             color = NightCores.Erro,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp,
@@ -1408,6 +1501,7 @@ fun PlayerScreen(
                             "Usar Media3"
                         },
                         Modifier.fillMaxWidth(),
+                        alturaMinima = if (deitado) 42 else 52,
                         habilitado = MpvEngine.disponivel ||
                             motor == Motor.MPV,
                     ) {
@@ -1424,6 +1518,7 @@ fun PlayerScreen(
                     BotaoSecundario(
                         "Próxima fonte",
                         Modifier.fillMaxWidth(),
+                        alturaMinima = if (deitado) 42 else 52,
                         habilitado = ordemCiclo.size > 1,
                     ) {
                         val posicao = ordemCiclo.indexOf(indiceFonte)
@@ -1442,6 +1537,7 @@ fun PlayerScreen(
                     BotaoSecundario(
                         "Ver todas as fontes",
                         Modifier.fillMaxWidth(),
+                        alturaMinima = if (deitado) 42 else 52,
                     ) { painel = "fonte" }
                 }
             }
@@ -1521,6 +1617,7 @@ fun PlayerScreen(
             // Ações em círculos da folha, dividindo a largura —
             // nada cortado na borda. Motor troca Media3/mpv aqui.
             fun trocarMotor() {
+                if (estado == "tocando") voltarParaMotor = motor
                 tentativas.clear()
                 fontesTentadas.remove(indiceFonte)
                 motor = if (motor == Motor.MEDIA3) {
@@ -1532,7 +1629,7 @@ fun PlayerScreen(
                 ultimoToque++
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
+                Modifier.fillMaxWidth().padding(top = if (deitado) 6.dp else 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.Top,
             ) {
@@ -1540,12 +1637,12 @@ fun PlayerScreen(
                     AcaoPlayer(
                         if (favorito) Icones.CoracaoCheio else Icones.Coracao,
                         "Favoritar",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) { aoAlternarFavorito() }
                     if (pipSuportado) {
                         AcaoPlayer(
                             Icones.JanelaFlutuante, "Janelinha",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f), compacto = true,
                         ) {
                             runCatching {
                                 atividade?.enterPictureInPictureMode(
@@ -1560,24 +1657,24 @@ fun PlayerScreen(
                     }
                     AcaoPlayer(
                         Icones.Tv, "Canais",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) {
                         painel = if (painel == "canais") null else "canais"
                     }
                     AcaoPlayer(
                         Icones.Atualizar,
                         if (motor == Motor.MEDIA3) "Motor mpv" else "Motor Media3",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) { trocarMotor() }
                     AcaoPlayer(
                         Icones.TelaCheia, "Tela",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) { alternarTelaCheia() }
                 } else {
                     if (pedido.rotuloExtra == "Episódios") {
                         AcaoPlayer(
                             Icones.Listas, "Episód.",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f), compacto = true,
                         ) {
                             painel = if (painel == "detalhes") {
                                 null
@@ -1588,30 +1685,30 @@ fun PlayerScreen(
                     }
                     AcaoPlayer(
                         Icones.Legenda, "Áudio",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) {
                         lerFaixas()
                         painel = if (painel == "faixas") null else "faixas"
                     }
                     AcaoPlayer(
                         Icones.Fonte, "Fonte",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) {
                         painel = if (painel == "fonte") null else "fonte"
                     }
                     AcaoPlayer(
                         Icones.Atualizar,
                         if (motor == Motor.MEDIA3) "Motor mpv" else "Motor Media3",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) { trocarMotor() }
                     AcaoPlayer(
                         Icones.TelaCheia, "Tela",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f), compacto = true,
                     ) { alternarTelaCheia() }
                     if (pedido.rotuloExtra != "Episódios") {
                         AcaoPlayer(
                             Icones.Detalhes, "Info",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f), compacto = true,
                         ) {
                             painel = if (painel == "detalhes") {
                                 null
@@ -1827,6 +1924,7 @@ fun PlayerScreen(
                         } else {
                             "Áudio e fonte"
                         },
+                        aoTocarSelecionada = { painel = null },
                     ) { indice ->
                         tentativas.clear()
                         fontesTentadas.clear()
@@ -2082,11 +2180,12 @@ private fun AcaoPlayer(
     rotulo: String,
     solicitanteFoco: FocusRequester? = null,
     modifier: Modifier = Modifier,
+    compacto: Boolean = false,
     aoClicar: () -> Unit,
 ) {
     Column(
         modifier
-            .heightIn(min = 78.dp)
+            .heightIn(min = if (compacto) 62.dp else 78.dp)
             .focoDpad(FormaCard)
             .then(
                 if (solicitanteFoco != null) {
@@ -2101,15 +2200,16 @@ private fun AcaoPlayer(
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
-            Modifier.size(54.dp)
+            Modifier.size(if (compacto) 42.dp else 54.dp)
                 .border(1.dp, NightCores.Borda, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icone, contentDescription = rotulo, tint = NightCores.Texto,
-                modifier = Modifier.size(24.dp))
+                modifier = Modifier.size(if (compacto) 20.dp else 24.dp))
         }
         Text(
-            rotulo, color = NightCores.TextoSecundario, fontSize = 12.sp,
+            rotulo, color = NightCores.TextoSecundario,
+            fontSize = if (compacto) 11.sp else 12.sp,
             lineHeight = 15.sp, maxLines = 1, softWrap = false,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )

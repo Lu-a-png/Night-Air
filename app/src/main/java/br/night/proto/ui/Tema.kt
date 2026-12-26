@@ -247,11 +247,12 @@ fun BotaoPrimario(
     icone: ImageVector? = null,
     focoInicial: Boolean = false,
     chaveFoco: Any? = Unit,
+    alturaMinima: Int = 52,
     aoClicar: () -> Unit,
 ) {
     Box(
         modifier
-            .heightIn(min = 52.dp)
+            .heightIn(min = alturaMinima.dp)
             .widthIn(min = 96.dp)
             .background(
                 if (habilitado) NightCores.Destaque else NightCores.SwitchOff,
@@ -291,11 +292,12 @@ fun BotaoSecundario(
     icone: ImageVector? = null,
     focoInicial: Boolean = false,
     chaveFoco: Any? = Unit,
+    alturaMinima: Int = 52,
     aoClicar: () -> Unit,
 ) {
     Box(
         modifier
-            .heightIn(min = 52.dp)
+            .heightIn(min = alturaMinima.dp)
             .widthIn(min = 88.dp)
             .border(1.dp, NightCores.Borda, FormaPilula)
             .focoDpad(FormaPilula)
@@ -338,6 +340,9 @@ fun Segmentado(
     // Opção desabilitada não é parada do D-pad nem ativa no OK
     // (ex.: aba de áudio sem nenhuma fonte).
     habilitadas: List<Boolean>? = null,
+    // Deitado o espaço aperta: fonte/ícone menores pra nenhum
+    // rótulo cortar ("TV a…", "Film…" no print).
+    compacto: Boolean = false,
     aoSelecionar: (Int) -> Unit,
 ) {
     Row(
@@ -371,12 +376,14 @@ fun Segmentado(
                     .clickable(enabled = habilitada) {
                         aoSelecionar(indice)
                     }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = if (compacto) 2.dp else 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (compacto) 3.dp else 6.dp,
+                    ),
                 ) {
                     icones?.getOrNull(indice)?.let { icone ->
                         Icon(
@@ -387,7 +394,9 @@ fun Segmentado(
                                     .copy(alpha = 0.45f)
                                 else -> NightCores.TextoSecundario
                             },
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(
+                                if (compacto) 15.dp else 19.dp,
+                            ),
                         )
                     }
                     Text(
@@ -399,7 +408,7 @@ fun Segmentado(
                             else -> NightCores.TextoSecundario
                         },
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontSize = if (compacto) 13.sp else 15.sp,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,

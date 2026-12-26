@@ -510,8 +510,10 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             playerTelaCheia = false
             runCatching {
                 val act = contexto as? android.app.Activity
+                // Sensor na hora: UNSPECIFIED prendia na horizontal
+                // ao sair da tela cheia com o celular em pé.
                 act?.requestedOrientation =
-                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
                 // Barras do sistema voltam ao normal fora do player.
                 if (act != null) {
                     aplicarBarrasSistema(act, imersivo = false, mostrar = true)
@@ -913,13 +915,15 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         .background(NightCores.Painel)
                         .navigationBarsPadding()
                         .padding(vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
+                    // Cada aba visível ocupa a mesma fatia: sem
+                    // buraco onde a Guia desligada estaria.
                     abasVisiveis.forEach { indice ->
                         ItemNavegacao(
                             icone = ABAS[indice].first,
                             rotulo = ABAS[indice].second,
                             ativo = aba == indice,
+                            modifier = Modifier.weight(1f),
                         ) { aba = indice }
                     }
                 }
@@ -933,10 +937,11 @@ private fun ItemNavegacao(
     icone: androidx.compose.ui.graphics.vector.ImageVector,
     rotulo: String,
     ativo: Boolean,
+    modifier: Modifier = Modifier,
     aoClicar: () -> Unit,
 ) {
     Column(
-        Modifier
+        modifier
             .widthIn(min = 64.dp)
             .heightIn(min = 60.dp)
             .focoDpad(FormaCard)
@@ -1069,11 +1074,15 @@ private fun TelaInicio(
     }
 
     @Composable
-    fun SegmentadoSecoes(modifier: Modifier = Modifier) {
+    fun SegmentadoSecoes(
+        modifier: Modifier = Modifier,
+        compacto: Boolean = false,
+    ) {
         Segmentado(
             opcoes = listOf("TV ao vivo", "Filmes", "Séries"),
             selecionada = secao,
             modifier = modifier,
+            compacto = compacto,
             icones = listOf(Icones.Tv, Icones.Filme, Icones.Serie),
             // Abrir a tela ou trocar de seção: foco visível na
             // seção atual; um OK na vizinha troca na hora.
@@ -1221,7 +1230,7 @@ private fun TelaInicio(
     }
 
     if (paisagem) {
-        // Modelo C (escolhido por o usuário em 2026-12-24): menu
+        // Modelo C (escolhido pelo usuário em 2026-12-24): menu
         // lateral + coluna de categorias + grade ocupando o resto.
         // Vale para celular deitado, TV e projetor — sem o corte
         // de altura que jogava o celular deitado na faixa apertada.
@@ -1256,16 +1265,24 @@ private fun TelaInicio(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SegmentadoSecoes(Modifier.weight(1f))
+                    SegmentadoSecoes(Modifier.weight(1.4f), compacto = true)
                     BarraBusca(
                         Modifier.width(
-                            if (configuracao.screenWidthDp >= 720) 190.dp else 152.dp,
+                            if (configuracao.screenWidthDp >= 720) 170.dp else 140.dp,
                         ),
                     )
                 }
-                if (continuar.isNotEmpty()) {
+                val continuarSecao = continuar.filter { item ->
+                    when (secao) {
+                        1 -> item.tipo == "filme"
+                        2 -> item.tipo == "serie" ||
+                            item.tipo == "episodio"
+                        else -> false
+                    }
+                }
+                if (continuarSecao.isNotEmpty()) {
                     FileiraContinuar(
-                        itens = continuar,
+                        itens = continuarSecao,
                         catalogo = catalogoContinuar,
                         aoAbrir = aoAbrirContinuar,
                         aoRemover = aoRemoverContinuar,
@@ -1287,13 +1304,25 @@ private fun TelaInicio(
                 Modifier.fillMaxWidth().padding(vertical = 12.dp),
             )
             BarraBusca(Modifier.fillMaxWidth())
-            if (continuar.isNotEmpty()) {
+            // Continuar só na seção dele (série em Séries, filme
+            // em Filmes; TV ao vivo não mostra) e compacto em pé
+            // também: cartão alto comia a área de rolagem e o
+            // Início parecia travado.
+            val continuarSecao = continuar.filter { item ->
+                when (secao) {
+                    1 -> item.tipo == "filme"
+                    2 -> item.tipo == "serie" || item.tipo == "episodio"
+                    else -> false
+                }
+            }
+            if (continuarSecao.isNotEmpty()) {
                 FileiraContinuar(
-                    itens = continuar,
+                    itens = continuarSecao,
                     catalogo = catalogoContinuar,
                     aoAbrir = aoAbrirContinuar,
                     aoRemover = aoRemoverContinuar,
                     aoMarcarAssistido = aoMarcarAssistido,
+                    compacto = true,
                 )
             }
             if (totalSecao == 0 && importando == null) {
@@ -1441,7 +1470,7 @@ private fun FileiraContinuar(
                 items(itens, key = { it.chave }) { item ->
                     Row(
                         Modifier
-                            .width(252.dp)
+                            .width(288.dp)
                             .height(86.dp)
                             .background(NightCores.Painel, FormaCard)
                             .focoDpad(FormaCard)
@@ -1543,7 +1572,9 @@ private fun FileiraContinuar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(itens, key = { it.chave }) { item ->
-                Column(Modifier.width(132.dp)) {
+                // Largura certa: 132dp quebrava "Assistido" e
+                // "Temporada 1 · Episódio 4" (print do usuário).
+                Column(Modifier.width(176.dp)) {
                     val sintetico = TituloVod(
                         tipo = if (item.tipo == "episodio") "serie" else item.tipo,
                         titulo = item.titulo,
@@ -1585,8 +1616,14 @@ private fun FileiraContinuar(
                         }
                     }
                     if (item.temporada != null) {
-                        TextoSecundario(
-                            "Temporada ${item.temporada} · Episódio ${item.episodio}",
+                        Text(
+                            "Temporada ${item.temporada} · " +
+                                "Episódio ${item.episodio}",
+                            color = NightCores.TextoSecundario,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     textoFaltam(item.posicaoMs, item.duracaoMs)?.let {
@@ -1596,8 +1633,10 @@ private fun FileiraContinuar(
                         Text(
                             "Remover",
                             color = NightCores.TextoSecundario,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .focoDpad(FormaPilula)
                                 .clickable { aoRemover(item.chave) }
@@ -1606,8 +1645,10 @@ private fun FileiraContinuar(
                         Text(
                             "Assistido",
                             color = NightCores.TextoSecundario,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .focoDpad(FormaPilula)
                                 .clickable { aoMarcarAssistido(item.chave) }
