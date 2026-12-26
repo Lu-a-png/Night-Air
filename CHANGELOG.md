@@ -1,0 +1,15 @@
+# Changelog — Night Air
+
+Histórico de versões, uma por arquivo na pasta [`changelog/`](changelog/).
+A versão mais recente fica no topo.
+
+| Versão | Destaque |
+| --- | --- |
+| [0.2.20](changelog/0.2.20.md) | Rolagem do player em pé corrigida e rótulos sem corte |
+| [0.2.19](changelog/0.2.19.md) | Toque pausa, acordeões de temporada e áudio, orientação pelo sensor |
+| [0.2.18](changelog/0.2.18.md) | Baixar e atualizar no app, telas no desenho aprovado, botão de motor |
+| [0.2.17](changelog/0.2.17.md) | Aba Listas refeita, testar fontes com progresso, Agora no canal |
+| [0.2.16](changelog/0.2.16.md) | Ajustes em grupos com busca: Reprodução, Listas, Guia, Armazenamento, Sobre |
+
+Versão nova ganha um arquivo próprio em `changelog/X.Y.Z.md` e uma linha
+nesta tabela, no topo.
