@@ -222,6 +222,10 @@ fun PlayerScreen(
     var telaCheia by remember { mutableStateOf(pedido.telaCheiaInicial) }
     // Controles só ao tocar no vídeo; somem sozinhos sem toque.
     var controlesVisiveis by remember { mutableStateOf(true) }
+    // Rolagem da parte de baixo fora do if de visibilidade:
+    // recriar o estado ao esconder/mostrar resetava a rolagem
+    // e parecia travada (print do usuário, v0.2.19).
+    val rolagemBaixo = rememberScrollState()
     var ultimoToque by remember { mutableIntStateOf(0) }
     // Foco D-pad: topo e parte de baixo avisam se o foco do
     // controle está dentro deles (auto-hide não some com foco).
@@ -819,16 +823,23 @@ fun PlayerScreen(
         }
     }
 
-    // Some sozinho depois de 4s só tocando, sem painel aberto e
-    // sem foco do controle dentro dos controles. Com foco neles
-    // (projetor), painel aberto ou pausado, fica visível.
+    val configuracao = LocalConfiguration.current
+    val deitadoAgora = playerDeitado(
+        configuracao.screenWidthDp.toFloat(),
+        configuracao.screenHeightDp.toFloat(),
+        telaCheia, emPip,
+    )
+    // Some sozinho depois de 4s só deitado/tela cheia, tocando,
+    // sem painel aberto e sem foco do controle nos controles.
+    // Em pé a parte de baixo é a tela (título/fontes/ações):
+    // sumir com ela no meio da rolagem travava a rolagem.
     LaunchedEffect(
         controlesVisiveis, pausado, painel, ultimoToque,
-        focoTopo, focoBaixo,
+        focoTopo, focoBaixo, deitadoAgora,
     ) {
         if (controlesPodemSumirSozinhos(
                 controlesVisiveis, pausado, painel != null,
-                focoTopo || focoBaixo,
+                focoTopo || focoBaixo, deitadoAgora,
             )
         ) {
             delay(4_000)
@@ -840,12 +851,6 @@ fun PlayerScreen(
     // aparecem junto com os controles ao tocar, sumindo com eles
     // depois de 4s. Em pé e na janela flutuante, barras normais.
     // Ao sair do player, barras e layout voltam ao normal.
-    val configuracao = LocalConfiguration.current
-    val deitadoAgora = playerDeitado(
-        configuracao.screenWidthDp.toFloat(),
-        configuracao.screenHeightDp.toFloat(),
-        telaCheia, emPip,
-    )
     LaunchedEffect(deitadoAgora, controlesVisiveis, emPip) {
         val act = atividade ?: return@LaunchedEffect
         runCatching {
@@ -1098,7 +1103,7 @@ fun PlayerScreen(
                             if (noCentro) {
                                 alternarPausa()
                                 mostrarControles(focarPausa = ehTv)
-                            } else if (controlesVisiveis) {
+                            } else if (controlesVisiveis && deitado) {
                                 esconderControles()
                             } else {
                                 mostrarControles(focarPausa = ehTv)
@@ -1348,7 +1353,7 @@ fun PlayerScreen(
 
         // Parte de baixo: deitado é faixa sobreposta ao vídeo;
         // em pé ocupa o espaço abaixo do vídeo.
-        if (!emPip && controlesVisiveis) Column(
+        if (!emPip && (!deitado || controlesVisiveis)) Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .onFocusChanged { focoBaixo = it.hasFocus }
@@ -1383,9 +1388,9 @@ fun PlayerScreen(
                         // ações nem ocupa a tela toda.
                         Modifier
                             .heightIn(max = maxHeight * 0.84f)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(rolagemBaixo)
                     } else {
-                        Modifier.verticalScroll(rememberScrollState())
+                        Modifier.verticalScroll(rolagemBaixo)
                     },
                 )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1786,17 +1791,11 @@ fun PlayerScreen(
             // Painel (fonte/detalhes/canais): deitado rola dentro de
             // um teto sobre o vídeo; em pé usa o espaço que sobra.
             when (painel) {
+                // Sem rolagem própria: painel dentro da coluna que
+                // já rola = rolagem aninhada travando a de fora.
+                // Quem rola é a parte de baixo inteira, uma só.
                 "fonte", "detalhes", "faixas" -> Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (deitado) {
-                                Modifier.heightIn(max = 210.dp)
-                            } else {
-                                Modifier.weight(1f)
-                            },
-                        )
-                        .verticalScroll(rememberScrollState()),
+                    Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (painel == "faixas") {
@@ -2018,7 +2017,7 @@ fun PlayerScreen(
                                 if (deitado) {
                                     Modifier.heightIn(max = 300.dp)
                                 } else {
-                                    Modifier.weight(1f)
+                                    Modifier.heightIn(max = 460.dp)
                                 },
                             ),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2185,7 +2184,7 @@ private fun AcaoPlayer(
 ) {
     Column(
         modifier
-            .heightIn(min = if (compacto) 62.dp else 78.dp)
+            .heightIn(min = if (compacto) 80.dp else 92.dp)
             .focoDpad(FormaCard)
             .then(
                 if (solicitanteFoco != null) {
@@ -2210,7 +2209,9 @@ private fun AcaoPlayer(
         Text(
             rotulo, color = NightCores.TextoSecundario,
             fontSize = if (compacto) 11.sp else 12.sp,
-            lineHeight = 15.sp, maxLines = 1, softWrap = false,
+            // "Motor Media3" não cabe numa linha na fatia dele:
+            // quebra em duas ("Motor" / "Media3") sem cortar.
+            lineHeight = 13.sp, maxLines = 2,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }

@@ -204,7 +204,17 @@ class UiLogicaTest {
             true,
             controlesPodemSumirSozinhos(
                 controlesVisiveis = true, pausado = false,
+                painelAberto = false, focoNosControles = false, deitado = true,
+            ),
+        )
+        // Em pé nunca some sozinho: a parte de baixo é a tela e
+        // sumir no meio travava a rolagem (v0.2.19).
+        assertEquals(
+            false,
+            controlesPodemSumirSozinhos(
+                controlesVisiveis = true, pausado = false,
                 painelAberto = false, focoNosControles = false,
+                deitado = false,
             ),
         )
         // Foco do controle dentro dos controles: fica visível.
@@ -212,7 +222,7 @@ class UiLogicaTest {
             false,
             controlesPodemSumirSozinhos(
                 controlesVisiveis = true, pausado = false,
-                painelAberto = false, focoNosControles = true,
+                painelAberto = false, focoNosControles = true, deitado = true,
             ),
         )
         // Painel aberto ou pausado: fica visível.
@@ -221,6 +231,7 @@ class UiLogicaTest {
             controlesPodemSumirSozinhos(
                 controlesVisiveis = true, pausado = false,
                 painelAberto = true, focoNosControles = false,
+                deitado = true,
             ),
         )
         assertEquals(
@@ -228,6 +239,7 @@ class UiLogicaTest {
             controlesPodemSumirSozinhos(
                 controlesVisiveis = true, pausado = true,
                 painelAberto = false, focoNosControles = false,
+                deitado = true,
             ),
         )
         // Já escondidos: nada a esconder.
@@ -236,6 +248,7 @@ class UiLogicaTest {
             controlesPodemSumirSozinhos(
                 controlesVisiveis = false, pausado = false,
                 painelAberto = false, focoNosControles = false,
+                deitado = true,
             ),
         )
     }

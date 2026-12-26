@@ -40,7 +40,7 @@ fun rotuloCategoria(nome: String, contagem: Int?): String {
 /**
  * Índices das abas da barra inferior/trilho (0 Início, 1 Guia,
  * 2 Favoritos, 3 Listas, 4 Ajustes). A Guia só aparece com o ajuste
- * ligado; o padrão do ajuste é DESLIGADO (pedido do o usuário).
+ * ligado; o padrão do ajuste é DESLIGADO (pedido do usuário).
  */
 fun indicesAbasVisiveis(mostrarGuia: Boolean): List<Int> =
     if (mostrarGuia) listOf(0, 1, 2, 3, 4) else listOf(0, 2, 3, 4)
@@ -199,7 +199,7 @@ fun acaoVoltarPlayer(
 }
 
 /**
- * Auto-hide dos controles (4 s): só some sozinho tocando, sem
+ * Auto-hide dos controles (4 s): só deitado/tela cheia, tocando, sem
  * painel aberto e sem foco do controle remoto dentro dos
  * controles. Com foco neles, painel aberto ou pausado, fica.
  */
@@ -208,5 +208,6 @@ fun controlesPodemSumirSozinhos(
     pausado: Boolean,
     painelAberto: Boolean,
     focoNosControles: Boolean,
-): Boolean = controlesVisiveis && !pausado && !painelAberto &&
-    !focoNosControles
+    deitado: Boolean,
+): Boolean = deitado && controlesVisiveis && !pausado &&
+    !painelAberto && !focoNosControles
