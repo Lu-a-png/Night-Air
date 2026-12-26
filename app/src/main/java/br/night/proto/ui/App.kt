@@ -2,6 +2,7 @@ package br.night.proto.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +53,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -576,6 +578,70 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         )
                     },
                     aoTelaCheiaMudou = { playerTelaCheia = it },
+                    aoSalvarAjustes = { estado.salvar() },
+                    aoProximoEpisodio = if (
+                        pedidoAtual.item.tipo == "episodio" &&
+                        detalheVod != null
+                    ) {
+                        {
+                            val serie = detalheVod!!
+                            val atual = pedidoAtual.item
+                            escopo.launch {
+                                val proximo = withContext(
+                                    kotlinx.coroutines.Dispatchers.IO,
+                                ) {
+                                    val eps = catalogo.episodios(serie)
+                                    val ordenados = eps
+                                        .map { it.temporada to it.episodio }
+                                        .distinct().sortedWith(
+                                            compareBy({ it.first }, { it.second }),
+                                        )
+                                    val indice = ordenados.indexOf(
+                                        (atual.temporada ?: 0) to
+                                            (atual.episodio ?: 0),
+                                    )
+                                    val alvo = ordenados.getOrNull(indice + 1)
+                                    alvo?.let { ep ->
+                                        ep to eps.filter {
+                                            it.temporada == ep.first &&
+                                                it.episodio == ep.second
+                                        }.map { it.fonte }
+                                    }
+                                }
+                                if (proximo != null) {
+                                    val (ep, fontesEp) = proximo
+                                    val itemPlay = itemDeVod(serie, ep)
+                                    val recentePlay = estado.recentes
+                                        .firstOrNull { it.chave == itemPlay.chave }
+                                    pedido = PedidoPlay(
+                                        titulo = "${serie.titulo} · " +
+                                            "T${ep.first} E${ep.second}",
+                                        subtitulo = listOfNotNull(
+                                            serie.ano?.toString(),
+                                            serie.categoria,
+                                        ).joinToString(" · "),
+                                        fontes = br.night.proto.data
+                                            .ordenarFontes(
+                                                fontesEp,
+                                                estado.fonteQueTocou[itemPlay.chave],
+                                            ),
+                                        indiceInicial = 0,
+                                        aoVivo = false,
+                                        item = itemPlay,
+                                        posicaoInicialMs = posicaoRetomarMs(
+                                            recentePlay?.posicaoMs ?: 0,
+                                            recentePlay?.duracaoMs ?: 0,
+                                        ),
+                                        rotuloExtra = "Detalhes",
+                                        astroLembrado =
+                                            estado.fonteQueTocou[itemPlay.chave],
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     aoVoltar = { sairPlayer() },
                 )
             }
@@ -588,6 +654,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             val item = itemDeCanal(canalDetalhe)
             DetalheCanal(
                 canal = canalDetalhe,
+                guia = guiaEpg,
                 receitas = receitas,
                 motorReceita = motorReceita,
                 favorito = estado.ehFavorito(item.chave),
@@ -615,6 +682,17 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                 favorito = estado.ehFavorito(item.chave),
                 astroLembrado = estado.fonteQueTocou[item.chave],
                 posicaoRecenteMs = recente?.posicaoMs ?: 0,
+                progressoEpisodios = estado.recentes
+                    .filter {
+                        it.tipo == "episodio" &&
+                            it.titulo == vodDetalhe.titulo &&
+                            it.ano == vodDetalhe.ano &&
+                            it.temporada != null && it.episodio != null
+                    }
+                    .associate {
+                        "${it.temporada}:${it.episodio}" to
+                            (it.posicaoMs to it.duracaoMs)
+                    },
                 episodioInicial = episodioInicial,
                 audioPadrao = estado.ajustes.audioPadrao,
                 aoFavoritar = { estado.alternarFavorito(item); refrescar() },
@@ -648,6 +726,29 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         rotuloExtra = "Detalhes",
                         astroLembrado = estado.fonteQueTocou[itemPlay.chave],
                     )
+                    if (episodio != null) {
+                        val chaveAtual = itemPlay.chave
+                        escopo.launch {
+                            val rotulo = withContext(
+                                kotlinx.coroutines.Dispatchers.IO,
+                            ) {
+                                val ordenados = catalogo.episodios(vodDetalhe)
+                                    .map { it.temporada to it.episodio }
+                                    .distinct().sortedWith(
+                                        compareBy({ it.first }, { it.second }),
+                                    )
+                                val indice = ordenados.indexOf(episodio)
+                                ordenados.getOrNull(indice + 1)?.let { ep ->
+                                    "Episódio ${ep.second} · Temporada ${ep.first}"
+                                }
+                            }
+                            if (rotulo != null &&
+                                pedido?.item?.chave == chaveAtual
+                            ) {
+                                pedido = pedido?.copy(proximoRotulo = rotulo)
+                            }
+                        }
+                    }
                 },
                 aoVoltar = { detalheVod = null },
             )
@@ -923,17 +1024,14 @@ private fun TelaInicio(
     val categorias = if (secao == 0) categoriasCanais else categoriasVod
     val totalSecao = if (secao == 0) canais?.canais?.size ?: 0 else totalVod
 
+    // Subtítulo só com o essencial (pedido dele): seção e
+    // contagem. Fontes/reserva/data/nome da lista seguem em
+    // Minhas listas e Ajustes, onde já aparecem.
     val subtitulo = when {
         secao == 0 && canais != null ->
-            "TV ao vivo · ${formatarNumero(canais.canais.size)} canais" +
-                " · ${formatarNumero(canais.totalFontes)} fontes" +
-                " · ${formatarNumero(canais.comReserva)} com reserva" +
-                (canais.versao?.let { " · lista de $it" } ?: "") +
-                (nomeListaCanais?.let { " · $it" } ?: "")
-        secao == 1 -> "Filmes · ${formatarNumero(totalVod)} títulos" +
-            (nomeListaVod?.let { " · $it" } ?: "")
-        secao == 2 -> "Séries · ${formatarNumero(totalVod)} títulos" +
-            (nomeListaVod?.let { " · $it" } ?: "")
+            "TV ao vivo · ${formatarNumero(canais.canais.size)} canais"
+        secao == 1 -> "Filmes · ${formatarNumero(totalVod)} títulos"
+        secao == 2 -> "Séries · ${formatarNumero(totalVod)} títulos"
         else -> "Importe uma lista para começar"
     }
     // Deitado o subtítulo é curto (mockup Modelo C): a contagem da
@@ -941,8 +1039,8 @@ private fun TelaInicio(
     val subtituloCurto = when {
         secao == 0 && canais != null ->
             "TV ao vivo · ${formatarNumero(canais.canais.size)} canais"
-        secao == 1 -> "Filmes · ${formatarNumero(totalVod)}"
-        secao == 2 -> "Séries · ${formatarNumero(totalVod)}"
+        secao == 1 -> "Filmes · ${formatarNumero(totalVod)} títulos"
+        secao == 2 -> "Séries · ${formatarNumero(totalVod)} títulos"
         else -> "Importe uma lista"
     }
 
@@ -2008,7 +2106,14 @@ private fun TelaFavoritos(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    // Tela inteira rolável: deitado, o cabeçalho fixo espremia a
+    // lista numa faixa menor que o cartão e cortava o item.
+    LazyColumn(
+        Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      item {
+        Column {
         TituloTela("Favoritos e recentes")
         Column(
             Modifier.padding(vertical = 12.dp),
@@ -2037,7 +2142,10 @@ private fun TelaFavoritos(
             }
         }
         aviso?.let { TextoSecundario(it, Modifier.padding(bottom = 8.dp)) }
+        }
+      }
         if (itens.isEmpty()) {
+            item {
             EstadoVazio(
                 if (abaFav == 0) {
                     "Nenhum favorito ainda. Toque no coração de um canal, filme ou série."
@@ -2045,12 +2153,8 @@ private fun TelaFavoritos(
                     "Nada assistido ainda. O que você tocar aparece aqui."
                 },
             )
-            return@Column
+            }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
             items(itens, key = { it.chave }) { item ->
                 if (item.tipo == "canal") {
                     val canal = canais.firstOrNull {
@@ -2086,7 +2190,7 @@ private fun TelaFavoritos(
                             // o alvo (parada dupla no D-pad, não).
                             CardCapa(
                                 sintetico, favorito = abaFav == 0,
-                                clicavel = false,
+                                clicavel = false, somenteCapa = true,
                             ) { abrir(item) }
                         }
                         Column(Modifier.weight(1f)) {
@@ -2144,7 +2248,6 @@ private fun TelaFavoritos(
                     }
                 }
             }
-        }
     }
 }
 
@@ -2199,104 +2302,231 @@ internal fun TelaListas(
     aoMudar: () -> Unit,
     aoVerConteudo: (ListaInfo) -> Unit,
 ) {
+    // Estilo aprovado por ele (2026-12-26): cartões compactos,
+    // "+ Nova lista" flutuante e painéis de baixo para importar,
+    // opções, renomear e confirmar remoção. A tela rola inteira
+    // como uma coisa só — nada de rolagem aninhada cortando cartão.
     var novoNome by remember { mutableStateOf("") }
     var novoLink by remember { mutableStateOf("") }
-    var editandoId by remember { mutableStateOf<String?>(null) }
+    var avisoImportar by remember { mutableStateOf<String?>(null) }
+    // Painel aberto: "nova", "opcoes:<id>", "renomear:<id>",
+    // "remover:<id>" ou null.
+    var painel by remember { mutableStateOf<String?>(null) }
     var nomeEditado by remember { mutableStateOf("") }
     var linkEditado by remember { mutableStateOf("") }
-    var removendoId by remember { mutableStateOf<String?>(null) }
-    var avisoImportar by remember { mutableStateOf<String?>(null) }
-    // Ao fechar edição/confirmação, o foco volta para a lista em
-    // vez de sumir junto com o botão que saiu da tela.
-    var focoVoltarId by remember { mutableStateOf<String?>(null) }
-    var versaoFocoVoltar by remember { mutableIntStateOf(0) }
     val tecladoAbertoListas = lembrarTecladoAberto()
     val controladorTecladoListas = LocalSoftwareKeyboardController.current
     val gerenciadorFocoListas = LocalFocusManager.current
+    val areaTransferencia = LocalClipboardManager.current
     EsconderTecladoAoSair()
-    // Voltar em camadas: teclado -> edição/confirmação -> tela.
-    BackHandler(
-        enabled = tecladoAbertoListas ||
-            editandoId != null || removendoId != null,
-    ) {
-        when (acaoVoltar(
-            tecladoAbertoListas,
-            editandoId != null || removendoId != null,
-        )) {
+    // Voltar em camadas: teclado -> painel -> tela.
+    BackHandler(enabled = tecladoAbertoListas || painel != null) {
+        when (acaoVoltar(tecladoAbertoListas, painel != null)) {
             AcaoVoltar.FECHAR_TECLADO -> {
                 controladorTecladoListas?.hide()
                 gerenciadorFocoListas.clearFocus(force = true)
             }
             AcaoVoltar.FECHAR_PAINEL -> {
                 controladorTecladoListas?.hide()
-                focoVoltarId = editandoId ?: removendoId
-                versaoFocoVoltar++
-                editandoId = null
-                removendoId = null
+                painel = null
             }
             AcaoVoltar.VOLTAR_TELA -> Unit
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        TituloTela("Minhas listas")
-        // Formulário empilhado em largura total: nada espremido na vertical.
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OutlinedTextField(
-                value = novoNome,
-                onValueChange = { novoNome = it },
-                label = { Text("Nome da lista") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-                    .esconderTecladoAoPerderFoco(),
-            )
-            OutlinedTextField(
-                value = novoLink,
-                onValueChange = { novoLink = it; avisoImportar = null },
-                label = { Text("Colar link da lista") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-                    .esconderTecladoAoPerderFoco(),
-            )
-            BotaoPrimario(
-                "Importar lista", Modifier.fillMaxWidth(),
-                icone = Icones.Importar, focoInicial = true,
-            ) {
-                if (novoLink.isBlank()) {
-                    avisoImportar = "Cole o link da lista antes de importar."
-                    return@BotaoPrimario
-                }
-                val lista = ListaInfo(
-                    id = "lista-${System.currentTimeMillis()}",
-                    nome = nomeDeLista(novoNome, "desconhecida"),
-                    link = novoLink.trim(),
-                    tipo = "desconhecida",
-                )
-                estado.listas += lista
-                estado.salvar()
-                novoNome = ""
-                novoLink = ""
-                avisoImportar = null
-                aoMudar()
-                aoImportar(lista)
-            }
-            avisoImportar?.let { TextoSecundario(it) }
-        }
-        TextoSecundario("Listas importadas", Modifier.padding(bottom = 10.dp))
+    fun listaDoPainel(): ListaInfo? =
+        painel?.substringAfter(':', "")?.takeIf { it.isNotEmpty() }
+            ?.let { id -> estado.listas.firstOrNull { it.id == id } }
+
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 16.dp, bottom = 104.dp,
+            ),
         ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TituloTela("Listas")
+                    TextoSecundario(
+                        when {
+                            estado.listas.isEmpty() ->
+                                "Nenhuma lista ainda · toque em + Nova lista"
+                            progresso.isNotEmpty() ->
+                                "${estado.listas.size} " +
+                                    (if (estado.listas.size == 1) "lista" else "listas") +
+                                    " · atualizando…"
+                            erros.isNotEmpty() ->
+                                "${estado.listas.size} " +
+                                    (if (estado.listas.size == 1) "lista" else "listas") +
+                                    " · com erro ao atualizar"
+                            else ->
+                                "${estado.listas.size} " +
+                                    (if (estado.listas.size == 1) "lista" else "listas") +
+                                    " · tudo atualizado"
+                        },
+                    )
+                }
+            }
             items(estado.listas, key = { it.id }) { lista ->
-                Column(
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .background(NightCores.Painel, FormaCard)
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .background(NightCores.LogoFundo, FormaLogo),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            when (lista.tipo) {
+                                "canais" -> Icones.Tv
+                                "vod" -> Icones.Filme
+                                else -> Icones.Listas
+                            },
+                            contentDescription = null,
+                            tint = NightCores.Destaque,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            lista.nome,
+                            color = NightCores.Texto,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 17.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // Só contagens: o nome já é o título.
+                        TextoSecundario(
+                            lista.contagem.ifBlank { "Ainda não importada" },
+                        )
+                        lista.importadoEm?.let { quando ->
+                            Text(
+                                "● " + dataRelativaLista(quando),
+                                color = NightCores.TextoSecundario,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        progresso[lista.id]?.let {
+                            Text(it, color = NightCores.Destaque, fontSize = 13.sp)
+                        }
+                        erros[lista.id]?.let {
+                            Text(
+                                it, color = NightCores.TextoSecundario,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                    BotaoCircularLista(
+                        Icones.Atualizar, "Atualizar ${lista.nome}",
+                        habilitado = !progresso.containsKey(lista.id),
+                    ) { aoImportar(lista) }
+                    BotaoCircularLista(
+                        Icones.Opcoes, "Opções de ${lista.nome}",
+                    ) { painel = "opcoes:${lista.id}" }
+                }
+            }
+        }
+        BotaoPrimario(
+            "Nova lista",
+            Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 16.dp),
+            icone = Icones.Adicionar,
+            focoInicial = estado.listas.isEmpty() && painel == null,
+        ) {
+            avisoImportar = null
+            painel = "nova"
+        }
+
+        // ---------- painéis de baixo ----------
+        val listaPainel = listaDoPainel()
+        when {
+            painel == "nova" -> PainelInferiorLista(
+                titulo = "Importar lista",
+                aoFechar = { painel = null },
+            ) {
+                OutlinedTextField(
+                    value = novoNome,
+                    onValueChange = { novoNome = it },
+                    label = { Text("Nome da lista") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                        .esconderTecladoAoPerderFoco(),
+                )
+                OutlinedTextField(
+                    value = novoLink,
+                    onValueChange = { novoLink = it; avisoImportar = null },
+                    label = { Text("Colar link") },
+                    singleLine = true,
+                    trailingIcon = {
+                        Box(
+                            Modifier.size(48.dp)
+                                .focoDpad(FormaPilula)
+                                .clickable {
+                                    areaTransferencia.getText()?.text
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let {
+                                            novoLink = it.trim()
+                                            avisoImportar = null
+                                        }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icones.Colar,
+                                contentDescription = "Colar da área de transferência",
+                                tint = NightCores.Destaque,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                        .esconderTecladoAoPerderFoco(),
+                )
+                avisoImportar?.let { TextoSecundario(it) }
+                // Sem interruptor por lista: atualizar
+                // automaticamente é geral, fica nos Ajustes.
+                BotaoPrimario(
+                    "Importar", Modifier.fillMaxWidth(),
+                    icone = Icones.Importar, focoInicial = true,
+                ) {
+                    if (novoLink.isBlank()) {
+                        avisoImportar = "Cole o link da lista antes de importar."
+                        return@BotaoPrimario
+                    }
+                    val lista = ListaInfo(
+                        id = "lista-${System.currentTimeMillis()}",
+                        nome = nomeDeLista(novoNome, "desconhecida"),
+                        link = novoLink.trim(),
+                        tipo = "desconhecida",
+                    )
+                    estado.listas += lista
+                    estado.salvar()
+                    novoNome = ""
+                    novoLink = ""
+                    avisoImportar = null
+                    painel = null
+                    aoMudar()
+                    aoImportar(lista)
+                }
+            }
+            painel?.startsWith("opcoes:") == true && listaPainel != null ->
+                PainelInferiorLista(
+                    titulo = null,
+                    aoFechar = { painel = null },
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2304,16 +2534,14 @@ internal fun TelaListas(
                     ) {
                         Box(
                             Modifier
-                                .width(52.dp)
-                                .height(52.dp)
+                                .size(52.dp)
                                 .background(NightCores.LogoFundo, FormaLogo),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                when (lista.tipo) {
+                                when (listaPainel.tipo) {
                                     "canais" -> Icones.Tv
                                     "vod" -> Icones.Filme
-                                    "mista" -> Icones.Listas
                                     else -> Icones.Listas
                                 },
                                 contentDescription = null,
@@ -2323,140 +2551,264 @@ internal fun TelaListas(
                         }
                         Column(Modifier.weight(1f)) {
                             Text(
-                                lista.nome,
+                                listaPainel.nome,
                                 color = NightCores.Texto,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 17.sp,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            TextoSecundario(
-                                listOfNotNull(
-                                    when (lista.tipo) {
-                                        "canais" -> "Canais"
-                                        "vod" -> "Filmes e séries"
-                                        "mista" -> "Canais, filmes e séries"
-                                        else -> null
-                                    },
-                                    lista.contagem.takeIf { it.isNotBlank() },
-                                ).joinToString(" · ").ifBlank { "Ainda não importada" },
-                            )
-                            lista.importadoEm?.let { quando ->
-                                TextoSecundario(
-                                    "Atualizada em " + SimpleDateFormat(
-                                        "dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR"),
-                                    ).format(Date(quando)),
-                                )
-                            }
-                            progresso[lista.id]?.let {
-                                Text(it, color = NightCores.Destaque, fontSize = 13.sp)
-                            }
-                            erros[lista.id]?.let {
-                                Text(it, color = NightCores.TextoSecundario, fontSize = 13.sp)
+                            listaPainel.importadoEm?.let {
+                                TextoSecundario(dataRelativaLista(it))
                             }
                         }
-                        BotaoSecundario(
-                            if (progresso.containsKey(lista.id)) "Atualizando…" else "Atualizar",
-                            habilitado = !progresso.containsKey(lista.id),
-                            icone = Icones.Atualizar,
-                        ) { aoImportar(lista) }
                     }
-                    if (editandoId == lista.id) {
-                        OutlinedTextField(
-                            value = nomeEditado,
-                            onValueChange = { nomeEditado = it },
-                            label = { Text("Nome da lista") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                                .esconderTecladoAoPerderFoco(),
+                    LinhaOpcaoLista(
+                        Icones.Atualizar, "Atualizar agora",
+                        focoInicial = true,
+                        habilitado = !progresso.containsKey(listaPainel.id),
+                    ) {
+                        painel = null
+                        aoImportar(listaPainel)
+                    }
+                    LinhaOpcaoLista(Icones.Olho, "Ver conteúdo") {
+                        painel = null
+                        aoVerConteudo(listaPainel)
+                    }
+                    LinhaOpcaoLista(Icones.Editar, "Renomear") {
+                        nomeEditado = listaPainel.nome
+                        linkEditado = listaPainel.link
+                        painel = "renomear:${listaPainel.id}"
+                    }
+                    LinhaOpcaoLista(
+                        Icones.Lixeira, "Remover lista", vermelho = true,
+                    ) {
+                        if (estado.ajustes.confirmarRemoverLista) {
+                            painel = "remover:${listaPainel.id}"
+                        } else {
+                            estado.listas.remove(listaPainel)
+                            estado.salvar()
+                            painel = null
+                            aoMudar()
+                        }
+                    }
+                }
+            painel?.startsWith("renomear:") == true && listaPainel != null ->
+                PainelInferiorLista(
+                    titulo = "Renomear lista",
+                    aoFechar = { painel = null },
+                ) {
+                    OutlinedTextField(
+                        value = nomeEditado,
+                        onValueChange = { nomeEditado = it },
+                        label = { Text("Nome da lista") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                            .esconderTecladoAoPerderFoco(),
+                    )
+                    OutlinedTextField(
+                        value = linkEditado,
+                        onValueChange = { linkEditado = it },
+                        label = { Text("Link da lista") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                            .esconderTecladoAoPerderFoco(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BotaoPrimario(
+                            "Salvar", Modifier.weight(1f), focoInicial = true,
+                        ) {
+                            listaPainel.nome =
+                                nomeDeLista(nomeEditado, listaPainel.tipo)
+                            if (linkEditado.isNotBlank()) {
+                                listaPainel.link = linkEditado.trim()
+                            }
+                            estado.salvar()
+                            painel = null
+                            aoMudar()
+                        }
+                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
+                            painel = null
+                        }
+                    }
+                }
+            painel?.startsWith("remover:") == true && listaPainel != null -> {
+                // Diálogo de confirmação sobre a tela escurecida.
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(
+                            androidx.compose.ui.graphics.Color.Black
+                                .copy(alpha = 0.55f),
                         )
-                        OutlinedTextField(
-                            value = linkEditado,
-                            onValueChange = { linkEditado = it },
-                            label = { Text("Link da lista") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                                .esconderTecladoAoPerderFoco(),
+                        .clickable { painel = null },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .padding(horizontal = 20.dp)
+                            .background(
+                                NightCores.Painel,
+                                androidx.compose.foundation.shape
+                                    .RoundedCornerShape(24.dp),
+                            )
+                            .clickable(enabled = false) {}
+                            .padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        TituloTela("Remover lista?", tamanho = 24)
+                        Text(
+                            "\"${listaPainel.nome}\" será apagada deste " +
+                                "aparelho. Você pode importar de novo depois. " +
+                                "Favoritos e recentes dela continuam guardados.",
+                            color = NightCores.TextoSecundario,
+                            fontSize = 15.sp,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BotaoSecundario("Cancelar", Modifier.weight(1f)) {
+                                painel = null
+                            }
                             BotaoPrimario(
-                                "Salvar", Modifier.weight(1f),
+                                "Remover", Modifier.weight(1f),
                                 focoInicial = true,
                             ) {
-                                lista.nome = nomeDeLista(nomeEditado, lista.tipo)
-                                if (linkEditado.isNotBlank()) lista.link = linkEditado.trim()
+                                estado.listas.remove(listaPainel)
                                 estado.salvar()
-                                editandoId = null
-                                focoVoltarId = lista.id
-                                versaoFocoVoltar++
+                                painel = null
                                 aoMudar()
-                            }
-                            BotaoSecundario("Cancelar", Modifier.weight(1f)) {
-                                editandoId = null
-                                focoVoltarId = lista.id
-                                versaoFocoVoltar++
-                            }
-                        }
-                    } else if (removendoId == lista.id) {
-                        TextoSecundario(
-                            "Remover \"${lista.nome}\"? Favoritos e recentes dela " +
-                                "continuam guardados.",
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            BotaoPrimario(
-                                "Remover lista", Modifier.weight(1f),
-                                icone = Icones.Lixeira, focoInicial = true,
-                            ) {
-                                estado.listas.remove(lista)
-                                estado.salvar()
-                                removendoId = null
-                                aoMudar()
-                            }
-                            BotaoSecundario("Cancelar", Modifier.weight(1f)) {
-                                removendoId = null
-                                focoVoltarId = lista.id
-                                versaoFocoVoltar++
-                            }
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                BotaoSecundario(
-                                    "Renomear", Modifier.weight(1f),
-                                    icone = Icones.Editar,
-                                    focoInicial = focoVoltarId == lista.id,
-                                    chaveFoco = versaoFocoVoltar,
-                                ) {
-                                    editandoId = lista.id
-                                    nomeEditado = lista.nome
-                                    linkEditado = lista.link
-                                }
-                                BotaoSecundario(
-                                    "Ver conteúdo", Modifier.weight(1.15f),
-                                    icone = Icones.Inicio,
-                                ) {
-                                    aoVerConteudo(lista)
-                                }
-                            }
-                            BotaoSecundario(
-                                "Remover lista", Modifier.fillMaxWidth(),
-                                icone = Icones.Lixeira,
-                            ) {
-                                // Ajuste "Confirmar antes de remover lista":
-                                // desligado remove direto, ligado pede confirmação.
-                                if (estado.ajustes.confirmarRemoverLista) {
-                                    removendoId = lista.id
-                                } else {
-                                    estado.listas.remove(lista)
-                                    estado.salvar()
-                                    aoMudar()
-                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** Botão circular de ação do cartão de lista (atualizar/⋮). */
+@Composable
+private fun BotaoCircularLista(
+    icone: androidx.compose.ui.graphics.vector.ImageVector,
+    descricao: String,
+    habilitado: Boolean = true,
+    aoClicar: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .background(NightCores.PainelInterno, FormaPilula)
+            .border(1.dp, NightCores.Borda, FormaPilula)
+            .focoDpad(FormaPilula)
+            .clickable(enabled = habilitado) { aoClicar() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icone, contentDescription = descricao,
+            tint = if (habilitado) NightCores.Texto
+            else NightCores.TextoSecundario,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** Painel de baixo das listas: fundo escurecido, alça e título. */
+@Composable
+private fun PainelInferiorLista(
+    titulo: String?,
+    aoFechar: () -> Unit,
+    conteudo: @Composable () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f),
+            )
+            .clickable { aoFechar() },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .background(
+                    NightCores.Painel,
+                    androidx.compose.foundation.shape.RoundedCornerShape(
+                        topStart = 24.dp, topEnd = 24.dp,
+                    ),
+                )
+                .clickable(enabled = false) {}
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 44.dp, height = 5.dp)
+                    .background(NightCores.Borda, FormaPilula),
+            )
+            titulo?.let { TituloTela(it, tamanho = 24) }
+            conteudo()
+        }
+    }
+}
+
+/** Linha de opção do painel ⋮ da lista. */
+@Composable
+private fun LinhaOpcaoLista(
+    icone: androidx.compose.ui.graphics.vector.ImageVector,
+    texto: String,
+    vermelho: Boolean = false,
+    focoInicial: Boolean = false,
+    habilitado: Boolean = true,
+    aoClicar: () -> Unit,
+) {
+    val cor = when {
+        !habilitado -> NightCores.TextoSecundario
+        vermelho -> androidx.compose.ui.graphics.Color(0xFFFF7A7A)
+        else -> NightCores.Texto
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .focoDpad(FormaCard)
+            .solicitarFocoSe(focoInicial, texto)
+            .clickable(enabled = habilitado) { aoClicar() }
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(
+            icone, contentDescription = null,
+            tint = if (vermelho) cor else NightCores.Destaque,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(texto, color = cor, fontSize = 16.sp)
+    }
+}
+
+/** "Hoje às 12:18" / "Ontem às 12:18" / "24/12 às 12:18". */
+private fun dataRelativaLista(quando: Long): String {
+    val hora = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(quando))
+    val cal = java.util.Calendar.getInstance()
+    val hoje = cal.get(java.util.Calendar.DAY_OF_YEAR) to
+        cal.get(java.util.Calendar.YEAR)
+    cal.timeInMillis = quando
+    val dia = cal.get(java.util.Calendar.DAY_OF_YEAR) to
+        cal.get(java.util.Calendar.YEAR)
+    val ontemCal = java.util.Calendar.getInstance()
+    ontemCal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+    val ontem = ontemCal.get(java.util.Calendar.DAY_OF_YEAR) to
+        ontemCal.get(java.util.Calendar.YEAR)
+    return when (dia) {
+        hoje -> "Hoje às $hora"
+        ontem -> "Ontem às $hora"
+        else -> SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR"))
+            .format(Date(quando))
     }
 }
 

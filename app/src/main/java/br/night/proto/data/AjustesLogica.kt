@@ -41,10 +41,6 @@ val CATALOGO_BUSCA_AJUSTES: List<ItemBuscaAjuste> = listOf(
     ItemBuscaAjuste("Ordenação", "Listas", "nome categoria ordem catalogo"),
     ItemBuscaAjuste("Confirmar ao remover lista", "Listas", "apagar excluir"),
     ItemBuscaAjuste("Retomar último canal", "Listas", "abrir continuar canal"),
-    ItemBuscaAjuste(
-        "Gerenciar listas", "Listas",
-        "adicionar renomear remover importar link minhas listas",
-    ),
     ItemBuscaAjuste("Mostrar aba Guia", "Guia (EPG)", "programacao mostrar esconder"),
     ItemBuscaAjuste("Fontes de EPG", "Guia (EPG)", "xmltv programacao fonte"),
     ItemBuscaAjuste("Adicionar fonte de EPG", "Guia (EPG)", "nova fonte xmltv"),

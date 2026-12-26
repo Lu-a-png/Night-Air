@@ -16,8 +16,8 @@ android {
         // deixa instalar no 24/25, e o código só chama o mpv em API >= 26.
         minSdk = 24
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.2.16-prototipo"
+        versionCode = 19
+        versionName = "0.2.17-prototipo"
     }
 
     // Um APK por arquitetura: o projetor e o celular velho podem ser 32-bit,

@@ -153,6 +153,8 @@ data class PedidoPlay(
     val rotuloExtra: String = "Detalhes",
     /** Astro que tocou da última vez (selo Funcionou no seletor). */
     val astroLembrado: String? = null,
+    /** Rótulo do próximo episódio, quando existe (série). */
+    val proximoRotulo: String? = null,
 )
 
 /**
@@ -177,6 +179,8 @@ fun PlayerScreen(
     aoFonteTocou: (String, String) -> Unit,
     aoTrocarCanal: (Canal) -> Unit,
     aoTelaCheiaMudou: (Boolean) -> Unit = {},
+    aoSalvarAjustes: () -> Unit = {},
+    aoProximoEpisodio: (() -> Unit)? = null,
     aoVoltar: () -> Unit,
 ) {
     val contexto = LocalContext.current
@@ -193,6 +197,9 @@ fun PlayerScreen(
         )
     }
     var estado by remember { mutableStateOf("preparando…") }
+    var terminou by remember { mutableStateOf(false) }
+    var contagemProximo by remember { mutableIntStateOf(8) }
+    var proximoCancelado by remember { mutableStateOf(false) }
     // Detalhe do último erro, legível inteiro na área de Detalhes —
     // a faixa mostra só a mensagem curta, sem parêntese cortado.
     var ultimoErro by remember { mutableStateOf<String?>(null) }
@@ -591,6 +598,7 @@ fun PlayerScreen(
                     }
                     if (estadoPlayer == Player.STATE_ENDED && !pedido.aoVivo) {
                         estado = "terminou"
+                        terminou = true
                         // Terminou: marca o fim para sair do Continuar.
                         e?.let {
                             if (it.duration > 0) {
@@ -623,6 +631,20 @@ fun PlayerScreen(
             }
             runCatching { e?.release() }
             runCatching { mpv?.destruir() }
+        }
+    }
+
+    // Próximo episódio: contagem de 8 s no fim, cancelável.
+    LaunchedEffect(terminou, proximoCancelado) {
+        if (terminou && !proximoCancelado &&
+            pedido.proximoRotulo != null && aoProximoEpisodio != null
+        ) {
+            contagemProximo = 8
+            while (contagemProximo > 0 && !proximoCancelado) {
+                delay(1000)
+                contagemProximo--
+            }
+            if (!proximoCancelado) aoProximoEpisodio.invoke()
         }
     }
 
@@ -1206,6 +1228,59 @@ fun PlayerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // Cartão de fonte falhou: nomeia quem falhou e o que
+            // está sendo tentado agora (estado real do ciclo).
+            if (ultimoErro != null && estado != "tocando" && !terminou) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 8.dp)
+                        .background(NightCores.Painel, FormaCard)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "Fonte ${indiceFonte + 1} · ${fonte?.astro.orEmpty()} " +
+                            "não respondeu",
+                        color = androidx.compose.ui.graphics.Color(0xFFFF7A7A),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                    )
+                    Text(
+                        estado,
+                        color = NightCores.TextoSecundario,
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+            if (terminou && pedido.proximoRotulo != null &&
+                aoProximoEpisodio != null && !proximoCancelado
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 8.dp)
+                        .background(NightCores.Painel, FormaCard)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Próximo episódio",
+                        color = NightCores.Texto,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                    )
+                    TextoSecundario(
+                        "${pedido.proximoRotulo} · começa em " +
+                            "${contagemProximo} s",
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BotaoPrimario(
+                            "Reproduzir agora", Modifier.weight(1f),
+                            icone = Icones.Play, focoInicial = true,
+                        ) { aoProximoEpisodio.invoke() }
+                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
+                            proximoCancelado = true
+                        }
+                    }
+                }
+            }
             if (!deitado && !MpvEngine.disponivel) {
                 Text(
                     "Neste Android o mpv de reserva não roda (exige Android 8+); fica só o Media3.",
@@ -1290,13 +1365,13 @@ fun PlayerScreen(
                     }
                 }
                 if (mostrarBotaoFaixas(faixasAudio, faixasLegenda)) item {
-                    AcaoPlayer(Icones.Legenda, "Áudio/Legenda") {
+                    AcaoPlayer(Icones.Legenda, "Áudio") {
                         lerFaixas()
                         painel = if (painel == "faixas") null else "faixas"
                     }
                 }
                 item {
-                    AcaoPlayer(Icones.Detalhes, "Detalhes") {
+                    AcaoPlayer(Icones.Detalhes, "Info") {
                         painel = if (painel == "detalhes") null else "detalhes"
                     }
                 }
@@ -1329,7 +1404,7 @@ fun PlayerScreen(
                     }
                 }
                 item {
-                    AcaoPlayer(Icones.TelaCheia, "Tela cheia") { alternarTelaCheia() }
+                    AcaoPlayer(Icones.TelaCheia, "Tela") { alternarTelaCheia() }
                 }
                 item {
                     AcaoPlayer(
@@ -1472,6 +1547,26 @@ fun PlayerScreen(
                         ultimoErro = null
                         tentativaManual++
                         ultimoToque++
+                    }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(NightCores.Painel, FormaCard)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Trocar de fonte se falhar",
+                            color = NightCores.Texto,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = ajustes.trocaAutomatica,
+                            onCheckedChange = {
+                                ajustes.trocaAutomatica = it
+                                aoSalvarAjustes()
+                            },
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         BotaoSecundario(

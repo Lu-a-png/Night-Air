@@ -609,6 +609,9 @@ fun CardCapa(
     // Falso quando a capa mora dentro de uma linha já clicável
     // (Favoritos/Recentes): um alvo só, sem parada dupla no D-pad.
     clicavel: Boolean = true,
+    // Verdadeiro dentro de linha que já mostra título/ano ao lado
+    // (Favoritos/Recentes): só a capa, sem repetir o título embaixo.
+    somenteCapa: Boolean = false,
     aoClicar: () -> Unit,
 ) {
     val capa = lembrarLogo(titulo.capa, ladoMaxPx = 320)
@@ -669,7 +672,7 @@ fun CardCapa(
                 )
             }
         }
-        Text(
+        if (!somenteCapa) Text(
             titulo.titulo,
             color = NightCores.Texto,
             fontSize = 13.sp,
@@ -678,7 +681,7 @@ fun CardCapa(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        Text(
+        if (!somenteCapa) Text(
             listOfNotNull(titulo.ano?.toString(), titulo.categoria).joinToString(" · "),
             color = NightCores.TextoSecundario,
             fontSize = 12.sp,

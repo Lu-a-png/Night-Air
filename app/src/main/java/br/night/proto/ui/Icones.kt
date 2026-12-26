@@ -579,4 +579,27 @@ object Icones {
         moveTo(3.5f, 5.5f); lineTo(20.5f, 5.5f); lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
         moveTo(11f, 12f); lineTo(18f, 12f); lineTo(18f, 16.5f); lineTo(11f, 16.5f); close()
     }
+
+    /** Opções ⋮ do cartão de lista: três pontos verticais. */
+    val Opcoes: ImageVector = cheio("opcoes") {
+        moveTo(10.6f, 4.6f); lineTo(13.4f, 4.6f); lineTo(13.4f, 7.4f); lineTo(10.6f, 7.4f); close()
+        moveTo(10.6f, 10.6f); lineTo(13.4f, 10.6f); lineTo(13.4f, 13.4f); lineTo(10.6f, 13.4f); close()
+        moveTo(10.6f, 16.6f); lineTo(13.4f, 16.6f); lineTo(13.4f, 19.4f); lineTo(10.6f, 19.4f); close()
+    }
+
+    /** Colar da área de transferência: prancheta. */
+    val Colar: ImageVector = linha("colar") {
+        moveTo(7f, 5f); lineTo(7f, 20f); lineTo(17f, 20f); lineTo(17f, 5f)
+        moveTo(9.5f, 3.5f); lineTo(14.5f, 3.5f); lineTo(14.5f, 7f); lineTo(9.5f, 7f); close()
+    }
+
+    /** Ver conteúdo: olho. */
+    val Olho: ImageVector = linha("olho") {
+        moveTo(3f, 12f)
+        arcTo(9f, 6f, 0f, false, true, 21f, 12f)
+        arcTo(9f, 6f, 0f, false, true, 3f, 12f)
+        moveTo(12f, 9.2f)
+        arcTo(2.8f, 2.8f, 0f, false, true, 12f, 14.8f)
+        arcTo(2.8f, 2.8f, 0f, false, true, 12f, 9.2f)
+    }
 }

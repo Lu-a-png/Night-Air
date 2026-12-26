@@ -46,6 +46,7 @@ import br.night.proto.data.Canal
 import br.night.proto.data.Catalogo
 import br.night.proto.data.EpisodioFonte
 import br.night.proto.data.Fonte
+import br.night.proto.data.GuiaEpg
 import br.night.proto.data.MotorReceita
 import br.night.proto.data.Receita
 import br.night.proto.data.TituloVod
@@ -53,6 +54,7 @@ import br.night.proto.data.lembrarLogo
 import br.night.proto.data.fontePreResolvivel
 import br.night.proto.data.ordenarFontes
 import br.night.proto.data.resolverFonte
+import br.night.proto.data.testarFonte
 import br.night.proto.data.testarFontesProgressivo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -110,7 +112,12 @@ internal fun SeletorFontes(
 ) {
     val escopo = rememberCoroutineScope()
     var testes by remember(fontes) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    // Tempo medido de verdade em cada teste (ms), só de quem terminou.
+    var temposTeste by remember(fontes) { mutableStateOf<Map<Int, Long>>(emptyMap()) }
     var testando by remember(fontes) { mutableStateOf(false) }
+    var trabalhoTeste by remember(fontes) {
+        mutableStateOf<kotlinx.coroutines.Job?>(null)
+    }
     var aberto by remember(fontes) { mutableStateOf(false) }
     // Ao fechar a lista (escolher fonte ou voltar), o foco volta
     // para o menu suspenso em vez de sumir com a linha que saiu.
@@ -218,23 +225,102 @@ internal fun SeletorFontes(
                 aberto = true
                 // Resposta imediata em cada linha e resultado assim
                 // que cada fonte termina: nunca mudo esperando tudo.
-                testes = fontes.indices.associateWith { "Testando…" }
-                escopo.launch {
+                // Quatro por vez (semáforo do teste): as primeiras
+                // testando, o resto na fila.
+                testes = fontes.indices.associateWith { indice ->
+                    if (indice < 4) "testando…" else "na fila"
+                }
+                temposTeste = emptyMap()
+                trabalhoTeste = escopo.launch {
                     try {
                         // Motor compartilhado: testar aquece o
                         // cache do play (e o pré-resolvido serve aqui).
+                        // Tempo medido aqui, em volta do teste real.
+                        val inicios = mutableMapOf<Int, Long>()
                         testarFontesProgressivo(
                             fontes, receitas, motorReceita,
+                            testar = { fonte ->
+                                val indice = fontes.indexOf(fonte)
+                                inicios[indice] = System.currentTimeMillis()
+                                testarFonte(fonte, receitas, motorReceita)
+                            },
                         ) { indice, resultado ->
                             testes = testes + (indice to resultado)
+                            inicios[indice]?.let { inicio ->
+                                temposTeste = temposTeste +
+                                    (indice to (System.currentTimeMillis() - inicio))
+                            }
                         }
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         testes = fontes.indices.associateWith { indice ->
-                            testes[indice]?.takeIf { it != "Testando…" } ?: "Falhou"
+                            testes[indice]?.takeIf {
+                                it != "testando…" && it != "na fila"
+                            } ?: "Falhou"
                         }
                     } finally {
                         testando = false
+                    }
+                }
+            }
+        }
+        if (testando || testes.isNotEmpty()) {
+            val concluidos = testes.values.count {
+                it != "testando…" && it != "na fila"
+            }
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(NightCores.Painel, FormaCard)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (testando) {
+                        "Testando $concluidos de ${fontes.size}"
+                    } else {
+                        "Teste concluído · $concluidos de ${fontes.size}"
+                    },
+                    color = NightCores.Texto,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                )
+                Box(
+                    Modifier.fillMaxWidth().height(5.dp)
+                        .background(NightCores.Borda, FormaPilula),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(
+                                if (fontes.isEmpty()) 0f
+                                else concluidos.toFloat() / fontes.size,
+                            )
+                            .height(5.dp)
+                            .background(NightCores.Destaque, FormaPilula),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val maisRapida = temposTeste
+                        .filter { testes[it.key] == "OK" }
+                        .minByOrNull { it.value }?.key
+                    if (maisRapida != null) {
+                        BotaoPrimario("Usar a mais rápida", Modifier.weight(1f)) {
+                            aoSelecionar(maisRapida)
+                            aberto = false
+                            voltasFocoMenu++
+                        }
+                    }
+                    if (testando) {
+                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
+                            trabalhoTeste?.cancel()
+                            testando = false
+                            testes = testes.mapValues { (_, valor) ->
+                                if (valor == "testando…" || valor == "na fila") {
+                                    "Cancelado"
+                                } else {
+                                    valor
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -248,7 +334,16 @@ internal fun SeletorFontes(
                 // Nome numa linha só: os selos vão embaixo, nunca
                 // espremendo "Fonte 1 · Bellatrix" em várias linhas
                 // (print de o usuário em 2026-12-24).
+                val maisRapidaTeste = temposTeste
+                    .filter { testes[it.key] == "OK" }
+                    .minByOrNull { it.value }?.key
                 val selos = listOfNotNull(
+                    if (indice == maisRapidaTeste) "Melhor" else null,
+                    if (testes[indice] == "OK" && indice != maisRapidaTeste) {
+                        "OK"
+                    } else {
+                        null
+                    },
                     if (indice == indicesAba.firstOrNull()) "Recomendada" else null,
                     if (fonte.astro == astroLembrado) "Funcionou" else null,
                     if (rotuloAtiva != null && indice == selecionada) {
@@ -298,8 +393,12 @@ internal fun SeletorFontes(
                         )
                         testes[indice]?.let { resultado ->
                             Text(
-                                resultado,
-                                color = if (resultado == "OK") {
+                                if (resultado == "OK" && temposTeste[indice] != null) {
+                                    formatarSegundosTeste(temposTeste[indice]!!)
+                                } else {
+                                    resultado
+                                },
+                                color = if (resultado == "OK" || resultado == "testando…") {
                                     NightCores.Destaque
                                 } else {
                                     NightCores.TextoSecundario
@@ -331,6 +430,7 @@ internal fun SeletorFontes(
 @Composable
 fun DetalheCanal(
     canal: Canal,
+    guia: GuiaEpg? = null,
     receitas: Map<String, Receita>,
     motorReceita: MotorReceita,
     favorito: Boolean,
@@ -383,15 +483,8 @@ fun DetalheCanal(
                 }
             }
             item {
-                SeletorFontes(
-                    fontes, selecionada, astroLembrado, receitas, motorReceita,
-                ) {
-                    selecionada = it
-                }
-            }
-            item {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 24.dp),
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     BotaoPrimario(
@@ -410,6 +503,76 @@ fun DetalheCanal(
                     ) { aoFavoritar() }
                 }
             }
+            // Agora (EPG real, quando casou): programa, barra e a seguir.
+            val agoraMsCanal = System.currentTimeMillis()
+            val parEpg = guia?.agoraProximo(canal, agoraMsCanal)
+            if (parEpg?.first != null || parEpg?.second != null) {
+                item {
+                    val formatoHora = java.text.SimpleDateFormat(
+                        "HH:mm", java.util.Locale("pt", "BR"),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextoSecundario("Agora")
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .background(NightCores.Painel, FormaCard)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            parEpg.first?.let { agora ->
+                                Text(
+                                    agora.titulo, color = NightCores.Texto,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                )
+                                Box(
+                                    Modifier.fillMaxWidth().height(5.dp)
+                                        .background(NightCores.Borda, FormaPilula),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(agora.progresso(agoraMsCanal))
+                                            .height(5.dp)
+                                            .background(
+                                                NightCores.Destaque, FormaPilula,
+                                            ),
+                                    )
+                                }
+                                TextoSecundario(
+                                    formatoHora.format(java.util.Date(agora.inicioMs)) +
+                                        " – " +
+                                        formatoHora.format(java.util.Date(agora.fimMs)),
+                                )
+                            }
+                            parEpg.second?.let { proximo ->
+                                TextoSecundario(
+                                    "a seguir: " + proximo.titulo + " · " +
+                                        formatoHora.format(
+                                            java.util.Date(proximo.inicioMs),
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextoSecundario("Fontes")
+                }
+            }
+            item {
+                Box(Modifier.padding(bottom = 24.dp)) {
+                SeletorFontes(
+                    fontes, selecionada, astroLembrado, receitas, motorReceita,
+                ) {
+                    selecionada = it
+                }
+                }
+            }
         }
     }
 }
@@ -423,6 +586,9 @@ fun DetalheVod(
     favorito: Boolean,
     astroLembrado: String?,
     posicaoRecenteMs: Long,
+    // Progresso real por episódio ("temporada:episodio" -> pos/dur),
+    // vindo dos recentes; sem registro = não assistido.
+    progressoEpisodios: Map<String, Pair<Long, Long>> = emptyMap(),
     episodioInicial: Pair<Int, Int>?,
     audioPadrao: String = "Dublado",
     aoFavoritar: () -> Unit,
@@ -568,7 +734,28 @@ fun DetalheVod(
                         },
                     ).joinToString(" · "),
                 )
-                titulo.generos?.let { TextoSecundario(it) }
+                titulo.generos?.let { generos ->
+                    LazyRow(
+                        Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(
+                            generos.split(',', '·', '/')
+                                .map { it.trim() }.filter { it.isNotEmpty() },
+                        ) { genero ->
+                            Box(
+                                Modifier
+                                    .background(NightCores.Painel, FormaPilula)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    genero, color = NightCores.Texto,
+                                    fontSize = 13.sp, maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (favorito) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -632,15 +819,76 @@ fun DetalheVod(
                 val epsDaTemporada = episodios
                     .filter { it.temporada == temporadaSel }
                     .map { it.episodio }.distinct().sorted()
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(epsDaTemporada) { numero ->
-                        Chip(
-                            nome = "Episódio $numero",
-                            contagem = null,
-                            selecionado = episodioSel == (temporadaSel to numero),
-                        ) {
-                            episodioSel = temporadaSel to numero
-                            fonteSel = 0
+                // Linhas de episódio com estado real dos recentes:
+                // Assistido / Continuar · % / Não assistido.
+                epsDaTemporada.forEach { numero ->
+                    val progresso = progressoEpisodios["$temporadaSel:$numero"]
+                    val fracao = if (progresso != null && progresso.second > 0) {
+                        (progresso.first.toFloat() / progresso.second)
+                            .coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val selecionadoEp = episodioSel == (temporadaSel to numero)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(
+                                if (selecionadoEp) NightCores.Selecionado
+                                else NightCores.Painel,
+                                FormaCard,
+                            )
+                            .focoDpad()
+                            .clickable {
+                                episodioSel = temporadaSel to numero
+                                fonteSel = 0
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            if (fracao >= 0.95f) Icones.Confirmar else Icones.Play,
+                            contentDescription = null,
+                            tint = NightCores.Destaque,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "$numero · Episódio $numero",
+                                color = NightCores.Texto,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                            )
+                            if (fracao > 0f && fracao < 0.95f) {
+                                Box(
+                                    Modifier.fillMaxWidth()
+                                        .padding(vertical = 5.dp)
+                                        .height(4.dp)
+                                        .background(NightCores.Borda, FormaPilula),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth(fracao)
+                                            .height(4.dp)
+                                            .background(
+                                                NightCores.Destaque, FormaPilula,
+                                            ),
+                                    )
+                                }
+                            }
+                            Text(
+                                when {
+                                    fracao >= 0.95f -> "Assistido"
+                                    fracao > 0f ->
+                                        "Continuar · ${(fracao * 100).toInt()}%"
+                                    else -> "Não assistido"
+                                },
+                                color = if (fracao > 0f && fracao < 0.95f) {
+                                    NightCores.Destaque
+                                } else {
+                                    NightCores.TextoSecundario
+                                },
+                                fontSize = 13.sp,
+                            )
                         }
                     }
                 }
@@ -725,3 +973,7 @@ fun DetalheVod(
         }
     }
 }
+
+/** Tempo medido do teste: "0,8 s" (nunca estimado). */
+private fun formatarSegundosTeste(ms: Long): String =
+    String.format(java.util.Locale("pt", "BR"), "%.1f s", ms / 1000f)

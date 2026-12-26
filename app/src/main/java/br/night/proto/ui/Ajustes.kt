@@ -123,8 +123,9 @@ internal fun TelaAjustes(
     val configuracao = LocalConfiguration.current
     val paisagem = configuracao.screenWidthDp > configuracao.screenHeightDp
 
-    // null = início; grupo = subpágina; "Gerenciar listas" e
-    // "Licenças" são sub-subpáginas (voltar cai no grupo pai).
+    // null = início; grupo = subpágina; "Licenças" é
+    // sub-subpágina (voltar cai no grupo pai). Gestão de
+    // listas fica só na aba Listas, sem duplicar aqui.
     var subpagina by remember { mutableStateOf<String?>(null) }
     var busca by remember { mutableStateOf("") }
     // Confirmação/formulário aberto (camada do voltar):
@@ -169,7 +170,6 @@ internal fun TelaAjustes(
         confirmacao = null
         aviso = null
         subpagina = when (subpagina) {
-            "Gerenciar listas" -> "Listas"
             "Licenças" -> "Sobre"
             else -> null
         }
@@ -833,37 +833,6 @@ internal fun TelaAjustes(
                     ajustes.retomarUltimo = it
                     salvar()
                 }
-            }
-            item {
-                BotaoSecundario(
-                    "Gerenciar listas", Modifier.fillMaxWidth(),
-                    icone = Icones.Listas,
-                ) { abrirSubpagina("Gerenciar listas") }
-                Ajuda(
-                    "Adicionar, renomear, remover e ver o conteúdo " +
-                        "de cada lista.",
-                )
-            }
-        }
-    }
-
-    @Composable
-    fun ConteudoGerenciarListas() {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.padding(horizontal = 16.dp)) {
-                CabecalhoSubpagina("Gerenciar listas")
-            }
-            // Gestão completa reaproveitada da aba Listas, sem
-            // duplicar a lógica de importar/renomear/remover.
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                TelaListas(
-                    estado = estado,
-                    progresso = progressoLista,
-                    erros = erroLista,
-                    aoImportar = aoImportarLista,
-                    aoMudar = aoMudar,
-                    aoVerConteudo = aoVerConteudo,
-                )
             }
         }
     }
@@ -1585,7 +1554,6 @@ internal fun TelaAjustes(
                 null -> ConteudoInicio()
                 "Reprodução" -> ConteudoReproducao()
                 "Listas" -> ConteudoListas()
-                "Gerenciar listas" -> ConteudoGerenciarListas()
                 "Guia (EPG)" -> ConteudoGuia()
                 "Armazenamento" -> ConteudoArmazenamento()
                 "Sobre" -> ConteudoSobre()
