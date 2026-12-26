@@ -1,0 +1,1847 @@
+package br.night.proto.ui
+
+import android.app.Activity
+import android.os.Build
+import android.content.pm.ActivityInfo
+import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets as InsetsCompose
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import br.night.proto.data.Ajustes
+import br.night.proto.data.Canal
+import br.night.proto.data.FaixaMidia
+import br.night.proto.data.Fonte
+import br.night.proto.data.FonteResolvida
+import br.night.proto.data.Http
+import br.night.proto.data.ItemSalvo
+import br.night.proto.data.MotorReceita
+import br.night.proto.data.Receita
+import br.night.proto.data.SessaoFaixas
+import br.night.proto.data.mensagemNaoTocouCiclo
+import br.night.proto.data.ordemCicloFontes
+import br.night.proto.data.proximoIndiceCiclo
+import br.night.proto.data.totalFontesMesmoAudio
+import br.night.proto.data.mostrarBotaoFaixas
+import br.night.proto.data.resolverFonte
+import br.night.proto.data.AcaoVoltarPlayer
+import br.night.proto.data.acaoVoltarPlayer
+import br.night.proto.data.alvoBuscaMs
+import br.night.proto.data.controlesPodemSumirSozinhos
+import br.night.proto.data.barrasSistemaVisiveis
+import br.night.proto.data.categoriasDeCanais
+import br.night.proto.data.filtrarCanaisPainel
+import br.night.proto.data.alturaVideoEmPeDp
+import br.night.proto.data.fracaoProgresso
+import br.night.proto.data.playerDeitado
+import br.night.proto.data.tetoAlturaVideo
+import br.night.proto.player.MpvEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class Motor { MEDIA3, MPV }
+
+/** O que o player toca: canal, filme ou episódio, com suas fontes. */
+data class PedidoPlay(
+    val titulo: String,
+    val subtitulo: String,
+    val fontes: List<Fonte>,
+    val indiceInicial: Int = 0,
+    val aoVivo: Boolean = false,
+    val item: ItemSalvo,
+    val posicaoInicialMs: Long = 0,
+    /** Todos os canais da lista, para o atalho trocar sem sair do player. */
+    val todosCanais: List<Canal> = emptyList(),
+    /** Categoria do canal tocando (atalho abre nela, mas troca p/ todas). */
+    val categoriaAtual: String? = null,
+    /** Trocar de canal pelo atalho mantém a tela cheia que já estava. */
+    val telaCheiaInicial: Boolean = false,
+    /** Rótulo do 4º botão do rodapé: Canais / Episódios / Detalhes. */
+    val rotuloExtra: String = "Detalhes",
+    /** Astro que tocou da última vez (selo Funcionou no seletor). */
+    val astroLembrado: String? = null,
+)
+
+/**
+ * Player da base: topo "‹ nome … Astro i/N", selo AO VIVO (só canal),
+ * rodapé Fonte/Proporção/Favoritar/Canais. Media3 primeiro; em erro
+ * (ou pelo painel de Fonte) cai para o libmpv; depois a próxima fonte
+ * do bloco. Astro sem receita avisa e pula para a próxima, sem fingir.
+ * Girar o celular não reinicia: a Activity trata configChanges e os
+ * motores vivem no remember, fora do layout portrait/landscape.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PlayerScreen(
+    pedido: PedidoPlay,
+    receitas: Map<String, Receita>,
+    motorReceita: MotorReceita,
+    ajustes: Ajustes,
+    favorito: Boolean,
+    aoAlternarFavorito: () -> Unit,
+    aoRegistrarRecente: (ItemSalvo) -> Unit,
+    aoProgresso: (String, Long, Long) -> Unit,
+    aoFonteTocou: (String, String) -> Unit,
+    aoTrocarCanal: (Canal) -> Unit,
+    aoTelaCheiaMudou: (Boolean) -> Unit = {},
+    aoVoltar: () -> Unit,
+) {
+    val contexto = LocalContext.current
+    var indiceFonte by remember { mutableIntStateOf(pedido.indiceInicial) }
+    // Ajuste "Motor preferido": Automático/Media3 abrem no Media3;
+    // mpv abre no mpv quando o aparelho suporta (Android 8+).
+    var motor by remember {
+        mutableStateOf(
+            if (ajustes.motorPreferido == "mpv" && MpvEngine.disponivel) {
+                Motor.MPV
+            } else {
+                Motor.MEDIA3
+            },
+        )
+    }
+    var estado by remember { mutableStateOf("preparando…") }
+    // Detalhe do último erro, legível inteiro na área de Detalhes —
+    // a faixa mostra só a mensagem curta, sem parêntese cortado.
+    var ultimoErro by remember { mutableStateOf<String?>(null) }
+    var resolvida by remember { mutableStateOf<Pair<Int, FonteResolvida>?>(null) }
+    var painel by remember { mutableStateOf<String?>(null) }
+    var proporcao by remember { mutableStateOf(ajustes.proporcao) }
+    var pausado by remember { mutableStateOf(false) }
+    var telaCheia by remember { mutableStateOf(pedido.telaCheiaInicial) }
+    // Controles só ao tocar no vídeo; somem sozinhos sem toque.
+    var controlesVisiveis by remember { mutableStateOf(true) }
+    var ultimoToque by remember { mutableIntStateOf(0) }
+    // Foco D-pad: topo e parte de baixo avisam se o foco do
+    // controle está dentro deles (auto-hide não some com foco).
+    var focoTopo by remember { mutableStateOf(false) }
+    var focoBaixo by remember { mutableStateOf(false) }
+    var focoPalco by remember { mutableStateOf(false) }
+    // Mostrar por tecla pede foco no pausar; mostrar por toque não
+    // (no celular o auto-hide de 4 s continua como aprovado).
+    var pedirFocoPausa by remember { mutableStateOf(false) }
+    var versaoPedidoPausa by remember { mutableIntStateOf(0) }
+    // OK que mostra os controles não pode, no KeyUp, clicar no
+    // pausar que acabou de receber o foco.
+    var engolirOk by remember { mutableStateOf(false) }
+    val ehTv = lembrarEhTv()
+    val focoPalcoSolicitante = remember { FocusRequester() }
+    var versaoFocoCategoriaPainel by remember { mutableIntStateOf(0) }
+    val focoPausaSolicitante = remember { FocusRequester() }
+
+    fun mostrarControles(focarPausa: Boolean) {
+        controlesVisiveis = true
+        ultimoToque++
+        pedirFocoPausa = focarPausa
+        if (focarPausa) versaoPedidoPausa++
+    }
+
+    fun esconderControles() {
+        // Esconder fecha o painel junto: painel aberto sem
+        // controles deixaria o foco atrás do overlay.
+        painel = null
+        controlesVisiveis = false
+        pedirFocoPausa = false
+    }
+    var arrastando by remember { mutableStateOf<Float?>(null) }
+    // Atalho de canais: abre na categoria do canal tocando, mas
+    // troca para qualquer categoria (null = Todas) sem sair do player.
+    var categoriaPainel by remember { mutableStateOf(pedido.categoriaAtual) }
+    var buscaCanais by remember { mutableStateOf("") }
+    val atividade = contexto as? Activity
+    var posicaoMs by remember { mutableLongStateOf(pedido.posicaoInicialMs) }
+    var duracaoMs by remember { mutableLongStateOf(0L) }
+    val tentativas = remember { mutableSetOf<Pair<Int, Motor>>() }
+    // Ciclo de fontes: ordem a partir da fonte clicada, só do mesmo
+    // áudio, dando a volta; fontes já tentadas nesta abertura.
+    val fontesTentadas = remember { mutableSetOf<Int>() }
+    var ordemCiclo by remember {
+        mutableStateOf(ordemCicloFontes(pedido.fontes, pedido.indiceInicial))
+    }
+    // Seleção manual da mesma fonte tem que tentar de novo.
+    var tentativaManual by remember { mutableIntStateOf(0) }
+    var faixasAudio by remember { mutableStateOf<List<FaixaMidia>>(emptyList()) }
+    var faixasLegenda by remember { mutableStateOf<List<FaixaMidia>>(emptyList()) }
+    var gruposExo by remember {
+        mutableStateOf<Map<String, TrackGroup>>(emptyMap())
+    }
+    val fontes = pedido.fontes
+    val fonte = fontes.getOrNull(indiceFonte)
+
+    // Motor que falha ao CRIAR (Error nativo incluso) nao fecha o
+    // app: vira motivo na tela e tenta o outro motor/a reserva.
+    val exo = remember {
+        runCatching {
+        val renderizadores = DefaultRenderersFactory(contexto)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val seletor = DefaultTrackSelector(contexto).apply {
+            // Ajuste "Qualidade máxima": teto de resolução do Media3.
+            val teto = tetoAlturaVideo(ajustes.qualidadeMaxima)
+            setParameters(
+                buildUponParameters().setMaxVideoSize(teto * 16 / 9, teto),
+            )
+        }
+        ExoPlayer.Builder(contexto, renderizadores).setTrackSelector(seletor).build()
+        }.getOrNull()
+    }
+
+    fun motorInicial(): Motor =
+        if (ajustes.motorPreferido == "mpv" && MpvEngine.disponivel) {
+            Motor.MPV
+        } else {
+            Motor.MEDIA3
+        }
+
+    /**
+     * Avança no ciclo de fontes (mesmo áudio, dando a volta, teto
+     * de 8 por abertura — ver CicloFontes.kt). False = ciclo
+     * esgotado: todas as fontes do áudio já foram tentadas uma vez.
+     */
+    fun avancarCiclo(): Boolean {
+        fontesTentadas += indiceFonte
+        val proximo = proximoIndiceCiclo(ordemCiclo, fontesTentadas)
+            ?: return false
+        estado = "tentando…"
+        indiceFonte = proximo
+        motor = motorInicial()
+        return true
+    }
+
+    /** Mensagem final honesta: nenhuma só se todas do áudio tentadas. */
+    fun mensagemFinalCiclo(): String {
+        fontesTentadas += indiceFonte
+        return mensagemNaoTocouCiclo(
+            indiceFonte = indiceFonte,
+            astro = fonte?.astro ?: "Fonte",
+            audio = fonte?.audio,
+            tentadas = fontesTentadas.size,
+            totalMesmoAudio = totalFontesMesmoAudio(fontes, indiceFonte),
+        )
+    }
+
+    fun falhar(
+        mensagem: String,
+        semReceita: Boolean = false,
+        falhaResolucao: Boolean = false,
+    ) {
+        if (fontes.isEmpty()) {
+            estado = "nenhuma fonte neste item"
+            return
+        }
+        ultimoErro = mensagem
+        indiceFonte = indiceFonte.coerceIn(0, fontes.lastIndex)
+        tentativas += indiceFonte to motor
+        when {
+            semReceita -> {
+                val astro = fonte?.astro ?: "Fonte"
+                ultimoErro = "$astro ainda sem receita nesta versão"
+                if (!avancarCiclo()) {
+                    estado = mensagemFinalCiclo()
+                }
+            }
+            // Falha de resolução não é falha de motor: trocar de
+            // motor na mesma fonte não resolve nada (não há endereço
+            // para abrir) e só esperava o vigia inteiro. Avança
+            // direto no ciclo — e só declara que nenhuma tocou
+            // quando todas as fontes do áudio foram tentadas.
+            falhaResolucao && ajustes.trocaAutomatica -> {
+                if (!avancarCiclo()) {
+                    estado = mensagemFinalCiclo()
+                }
+            }
+            falhaResolucao -> estado = mensagemFinalCiclo()
+            motor == Motor.MEDIA3 && ajustes.motorPreferido != "Media3" &&
+                MpvEngine.disponivel &&
+                (indiceFonte to Motor.MPV) !in tentativas -> {
+                estado = "Media3 falhou, tentando mpv…"
+                motor = Motor.MPV
+            }
+            motor == Motor.MPV &&
+                (indiceFonte to Motor.MEDIA3) !in tentativas -> {
+                estado = "mpv falhou, tentando Media3…"
+                motor = Motor.MEDIA3
+            }
+            ajustes.trocaAutomatica -> {
+                if (!avancarCiclo()) {
+                    estado = mensagemFinalCiclo()
+                }
+            }
+            else -> estado = mensagemFinalCiclo()
+        }
+    }
+
+    val mpv = remember {
+        runCatching {
+        MpvEngine(
+            contexto,
+            aoTocar = {
+                estado = "tocando"
+                ultimoErro = null
+                fonte?.let { aoFonteTocou(pedido.item.chave, it.astro) }
+            },
+            aoFalhar = { mensagem -> runCatching { falhar(mensagem) } },
+        )
+        }.getOrNull()
+    }
+
+    /** Lê as faixas reais do motor atual (Media3 ou mpv). */
+    fun lerFaixas() {
+        runCatching {
+            if (motor == Motor.MPV) {
+                val todas = mpv?.faixas().orEmpty()
+                faixasAudio = todas.filter { it.tipo == "audio" }
+                faixasLegenda = todas.filter { it.tipo == "legenda" }
+                gruposExo = emptyMap()
+            } else {
+                val e = exo ?: return@runCatching
+                val audios = mutableListOf<FaixaMidia>()
+                val legendas = mutableListOf<FaixaMidia>()
+                val grupos = mutableMapOf<String, TrackGroup>()
+                for ((gi, grupo) in e.currentTracks.groups.withIndex()) {
+                    val tipo = when (grupo.type) {
+                        C.TRACK_TYPE_AUDIO -> "audio"
+                        C.TRACK_TYPE_TEXT -> "legenda"
+                        else -> continue
+                    }
+                    for (i in 0 until grupo.length) {
+                        if (!grupo.isTrackSupported(i)) continue
+                        val formato = grupo.getTrackFormat(i)
+                        val faixa = FaixaMidia(
+                            tipo = tipo,
+                            idioma = formato.language,
+                            titulo = formato.label,
+                            selecionada = grupo.isTrackSelected(i),
+                            grupo = gi,
+                            indice = i,
+                        )
+                        grupos["$tipo-$gi-$i"] = grupo.mediaTrackGroup
+                        if (tipo == "audio") audios += faixa else legendas += faixa
+                    }
+                }
+                faixasAudio = audios
+                faixasLegenda = legendas
+                gruposExo = grupos
+            }
+        }
+    }
+
+    fun selecionarFaixa(faixa: FaixaMidia) {
+        runCatching {
+            if (motor == Motor.MPV) {
+                if (faixa.tipo == "audio") mpv?.selecionarAudio(faixa.indice)
+                else mpv?.selecionarLegenda(faixa.indice)
+            } else {
+                val e = exo ?: return@runCatching
+                val grupo = gruposExo["${faixa.tipo}-${faixa.grupo}-${faixa.indice}"]
+                    ?: return@runCatching
+                val construtor = e.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(
+                        TrackSelectionOverride(grupo, faixa.indice),
+                    )
+                if (faixa.tipo == "legenda") {
+                    construtor.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                }
+                e.trackSelectionParameters = construtor.build()
+            }
+            if (faixa.tipo == "audio") {
+                SessaoFaixas.idiomaAudio = faixa.idioma
+            } else {
+                SessaoFaixas.idiomaLegenda = faixa.idioma
+                SessaoFaixas.legendaDesligada = false
+            }
+            estado = if (faixa.tipo == "audio") {
+                "áudio: ${faixa.rotulo}"
+            } else {
+                "legenda: ${faixa.rotulo}"
+            }
+        }
+        lerFaixas()
+    }
+
+    fun desligarLegenda() {
+        runCatching {
+            if (motor == Motor.MPV) {
+                mpv?.selecionarLegenda(null)
+            } else {
+                val e = exo ?: return@runCatching
+                e.trackSelectionParameters = e.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
+            SessaoFaixas.legendaDesligada = true
+            estado = "legenda desligada"
+        }
+        lerFaixas()
+    }
+
+    /** Aplica a escolha lembrada da sessão quando as faixas chegam. */
+    fun aplicarSessaoFaixas() {
+        val audioPref = SessaoFaixas.idiomaAudio
+        if (audioPref != null) {
+            val alvo = faixasAudio.firstOrNull {
+                it.idioma.equals(audioPref, ignoreCase = true)
+            }
+            if (alvo != null && !alvo.selecionada) selecionarFaixa(alvo)
+        }
+        if (SessaoFaixas.legendaDesligada) {
+            if (faixasLegenda.any { it.selecionada }) desligarLegenda()
+        } else {
+            val legendaPref = SessaoFaixas.idiomaLegenda
+            if (legendaPref != null) {
+                val alvo = faixasLegenda.firstOrNull {
+                    it.idioma.equals(legendaPref, ignoreCase = true)
+                }
+                if (alvo != null && !alvo.selecionada) selecionarFaixa(alvo)
+            }
+        }
+    }
+
+    DisposableEffect(ajustes.janelaFlutuante) {
+        br.night.proto.PonteJanelaFlutuante.ativo = ajustes.janelaFlutuante
+        onDispose {
+            br.night.proto.PonteJanelaFlutuante.ativo = false
+            // Orientação NÃO volta aqui: trocar de canal pelo atalho
+            // recria esta tela e tem que manter a tela cheia. Quem
+            // sai do player de verdade restaura (App).
+        }
+    }
+
+    fun alternarTelaCheia() {
+        telaCheia = !telaCheia
+        aoTelaCheiaMudou(telaCheia)
+        runCatching {
+        atividade?.requestedOrientation = if (telaCheia) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        }
+    }
+
+    fun alternarPausa() {
+        runCatching {
+            if (motor == Motor.MEDIA3) {
+                val e = exo ?: return@runCatching
+                if (e.isPlaying) e.pause() else e.play()
+                pausado = !e.isPlaying
+                if (pausado && !pedido.aoVivo && e.currentPosition > 0) {
+                    aoProgresso(pedido.item.chave, e.currentPosition, e.duration)
+                }
+            } else {
+                mpv?.alternarPausa()
+                pausado = !pausado
+                if (pausado && !pedido.aoVivo) {
+                    val pos = mpv?.posicaoMs() ?: 0
+                    if (pos > 0) {
+                        aoProgresso(pedido.item.chave, pos, mpv?.duracaoMs() ?: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    // Botão pausar/tocar de dentro da janelinha PiP chama aqui.
+    DisposableEffect(Unit) {
+        br.night.proto.PonteJanelaFlutuante.aoAlternarPausa = {
+            alternarPausa()
+        }
+        onDispose {
+            br.night.proto.PonteJanelaFlutuante.aoAlternarPausa = null
+            br.night.proto.PonteJanelaFlutuante.tocando = false
+        }
+    }
+
+    fun buscar(deltaMs: Long) {
+        runCatching {
+        if (motor == Motor.MEDIA3) {
+            val e = exo ?: return@runCatching
+            val alvo = (e.currentPosition + deltaMs).coerceAtLeast(0)
+            e.seekTo(alvo)
+            posicaoMs = alvo
+        } else {
+            mpv?.buscarRelativo((deltaMs / 1000).toInt())
+        }
+        }
+    }
+
+    DisposableEffect(exo) {
+        val e = exo
+        val ouvinte = object : Player.Listener {
+            override fun onPlayerError(erro: PlaybackException) {
+                runCatching {
+                    if (motor == Motor.MEDIA3) falhar(erro.errorCodeName)
+                }
+            }
+
+            override fun onIsPlayingChanged(tocando: Boolean) {
+                runCatching {
+                    if (motor == Motor.MEDIA3 && e != null) pausado = !tocando &&
+                        e.playbackState != Player.STATE_BUFFERING
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                runCatching {
+                    if (motor == Motor.MEDIA3) {
+                        lerFaixas()
+                        aplicarSessaoFaixas()
+                    }
+                }
+            }
+
+            override fun onPlaybackStateChanged(estadoPlayer: Int) {
+                runCatching {
+                    if (estadoPlayer == Player.STATE_READY && motor == Motor.MEDIA3) {
+                        estado = "tocando"
+                        ultimoErro = null
+                        fonte?.let { aoFonteTocou(pedido.item.chave, it.astro) }
+                    }
+                    if (estadoPlayer == Player.STATE_ENDED && !pedido.aoVivo) {
+                        estado = "terminou"
+                        // Terminou: marca o fim para sair do Continuar.
+                        e?.let {
+                            if (it.duration > 0) {
+                                aoProgresso(
+                                    pedido.item.chave, it.duration, it.duration,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        runCatching { e?.addListener(ouvinte) }
+        runCatching { aoRegistrarRecente(pedido.item) }
+        if (e == null && motor == Motor.MEDIA3) {
+            estado = "Media3 não abriu neste aparelho, tentando o outro motor…"
+        }
+        onDispose {
+            runCatching { e?.removeListener(ouvinte) }
+            runCatching {
+                if (!pedido.aoVivo && e != null && e.currentPosition > 0) {
+                    aoProgresso(pedido.item.chave, e.currentPosition, e.duration)
+                }
+                if (!pedido.aoVivo && motor == Motor.MPV) {
+                    val pos = mpv?.posicaoMs() ?: 0
+                    if (pos > 0) {
+                        aoProgresso(pedido.item.chave, pos, mpv?.duracaoMs() ?: 0)
+                    }
+                }
+            }
+            runCatching { e?.release() }
+            runCatching { mpv?.destruir() }
+        }
+    }
+
+    LaunchedEffect(motor) {
+        while (true) {
+            delay(1000)
+            if (!pedido.aoVivo) {
+                runCatching {
+                    if (motor == Motor.MEDIA3 && exo != null) {
+                        posicaoMs = exo.currentPosition.coerceAtLeast(0)
+                        duracaoMs = exo.duration.coerceAtLeast(0)
+                    } else if (motor == Motor.MPV) {
+                        posicaoMs = mpv?.posicaoMs() ?: posicaoMs
+                        duracaoMs = mpv?.duracaoMs() ?: duracaoMs
+                    }
+                    if (posicaoMs > 0) {
+                        // Estado só grava em disco a cada 5 s de
+                        // diferença: salvar sempre sem pesar.
+                        aoProgresso(pedido.item.chave, posicaoMs, duracaoMs)
+                    }
+                }
+            }
+        }
+    }
+
+    // Faixas do mpv chegam depois do loadfile: lê com folga e aplica
+    // a escolha lembrada da sessão.
+    LaunchedEffect(motor, resolvida) {
+        if (motor == Motor.MPV) {
+            delay(1_500)
+            lerFaixas()
+            aplicarSessaoFaixas()
+        }
+    }
+
+    LaunchedEffect(pedido.item.chave, indiceFonte) {
+        // Arrastar herdado de outro título/fonte prendia o ponto da
+        // barra onde foi solto (ex.: na direita, como se estivesse
+        // no fim, com o filme em 0:08).
+        arrastando = null
+    }
+
+    LaunchedEffect(indiceFonte, tentativaManual) {
+        resolvida = null
+        val atual = fonte ?: return@LaunchedEffect
+        estado = "tentando…"
+        val resultado = withContext(Dispatchers.IO) {
+            runCatching { resolverFonte(atual, receitas, motorReceita) }
+        }
+        resultado.onSuccess { resolvida = indiceFonte to it }
+            .onFailure {
+                falhar(
+                    "não consegui abrir a fonte ${atual.astro}",
+                    semReceita = !atual.direta && receitas[atual.esquema] == null,
+                    falhaResolucao = true,
+                )
+            }
+    }
+
+    LaunchedEffect(resolvida, motor, proporcao) {
+        val (indiceResolvido, atual) = resolvida ?: return@LaunchedEffect
+        if (indiceResolvido != indiceFonte) return@LaunchedEffect
+        val f = fonte ?: return@LaunchedEffect
+        when (motor) {
+            Motor.MEDIA3 -> {
+                runCatching { mpv?.parar() }
+                estado = "tentando…"
+                val e = exo
+                val abriu = if (e == null) {
+                    Result.failure(IllegalStateException("Media3 indisponível"))
+                } else {
+                    runCatching {
+                        tocarExo(contexto, e, f, atual, pedido.posicaoInicialMs)
+                    }
+                }
+                if (abriu.isFailure) {
+                    falhar("Media3 não abriu esta fonte")
+                } else {
+                    pausado = false
+                }
+            }
+            Motor.MPV -> {
+                runCatching { exo?.stop() }
+                estado = "tentando…"
+                val ok = runCatching {
+                    mpv?.tocar(
+                        contexto, atual.endereco, atual.cabecalhos, atual.agente,
+                        proporcao, pedido.posicaoInicialMs,
+                        tetoAlturaVideo(ajustes.qualidadeMaxima),
+                        atual.manifesto,
+                    ) ?: false
+                }.getOrElse { false }
+                if (!ok) falhar("mpv indisponível neste Android")
+                pausado = false
+            }
+        }
+    }
+
+    // Vigia do play: nunca ficar preto sem aviso. Teto por fonte:
+    // receita lenta (Castor resolve em 15-25s, teto de 45s) ganha o
+    // tempo dela + abertura; as demais seguem nos 25s de sempre.
+    LaunchedEffect(indiceFonte, motor, resolvida) {
+        delay(br.night.proto.data.tetoPlayFonteMs(fonte, receitas))
+        if (estado != "tocando" && estado != "terminou" && !pausado) {
+            falhar("a fonte demorou demais para abrir")
+        }
+    }
+
+    // Janela flutuante: so o video, ocupando a janelinha inteira —
+    // nada de controles espremidos/deslocados para baixo.
+    // Observável: entrar/sair da janelinha redesenha na hora
+    // (antes lia isInPictureInPictureMode uma vez e os controles
+    // ficavam presos na tela pequena).
+    val emPip = br.night.proto.PonteJanelaFlutuante.emPip
+    val pipSuportado = remember {
+        br.night.proto.PonteJanelaFlutuante.suportado(contexto)
+    }
+    // Voltou da janelinha: controles de volta, vídeo sem reiniciar
+    // (motores vivem no remember, fora do layout).
+    var esteveEmPip by remember { mutableStateOf(false) }
+    LaunchedEffect(emPip) {
+        if (emPip) {
+            esteveEmPip = true
+        } else if (esteveEmPip) {
+            esteveEmPip = false
+            mostrarControles(focarPausa = ehTv)
+        }
+    }
+    // Ponte do PiP: tocando de verdade + parâmetros da janelinha
+    // (botão pausar/tocar dentro dela, entrada automática no
+    // Android 12+ quando o ajuste está ligado).
+    LaunchedEffect(estado, pausado, ajustes.janelaFlutuante) {
+        val tocando = estado == "tocando" && !pausado
+        br.night.proto.PonteJanelaFlutuante.tocando = tocando
+        if (pipSuportado) {
+            runCatching {
+                atividade?.setPictureInPictureParams(
+                    br.night.proto.PonteJanelaFlutuante.parametros(
+                        contexto, pausado,
+                        entradaAutomatica = ajustes.janelaFlutuante && tocando,
+                    ),
+                )
+            }
+        }
+    }
+
+    // Some sozinho depois de 4s só tocando, sem painel aberto e
+    // sem foco do controle dentro dos controles. Com foco neles
+    // (projetor), painel aberto ou pausado, fica visível.
+    LaunchedEffect(
+        controlesVisiveis, pausado, painel, ultimoToque,
+        focoTopo, focoBaixo,
+    ) {
+        if (controlesPodemSumirSozinhos(
+                controlesVisiveis, pausado, painel != null,
+                focoTopo || focoBaixo,
+            )
+        ) {
+            delay(4_000)
+            controlesVisiveis = false
+        }
+    }
+    // Modo imersivo (v0.2.8): deitado/tela cheia as barras do
+    // sistema (notificação + navegação) ficam escondidas e só
+    // aparecem junto com os controles ao tocar, sumindo com eles
+    // depois de 4s. Em pé e na janela flutuante, barras normais.
+    // Ao sair do player, barras e layout voltam ao normal.
+    val configuracao = LocalConfiguration.current
+    val deitadoAgora = playerDeitado(
+        configuracao.screenWidthDp.toFloat(),
+        configuracao.screenHeightDp.toFloat(),
+        telaCheia, emPip,
+    )
+    LaunchedEffect(deitadoAgora, controlesVisiveis, emPip) {
+        val act = atividade ?: return@LaunchedEffect
+        runCatching {
+            aplicarBarrasSistema(
+                act,
+                imersivo = deitadoAgora && !emPip,
+                mostrar = barrasSistemaVisiveis(
+                    deitadoAgora, controlesVisiveis, emPip,
+                ),
+            )
+        }
+    }
+    // Restaurar as barras ao sair é do App (sairPlayer): aqui no
+    // dispose quebraria a troca de canal pelo atalho, que recria
+    // esta tela mantendo tela cheia e imersivo.
+    // Chegou em tela cheia trocando de canal pelo atalho: mantém
+    // a orientação deitada sem ele apertar tela cheia de novo.
+    LaunchedEffect(Unit) {
+        if (pedido.telaCheiaInicial) {
+            runCatching {
+                atividade?.requestedOrientation =
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+    }
+    // Foco inicial: no projetor/TV cai no pausar (visível); no
+    // celular fica no palco invisível e o toque manda. Ao mostrar
+    // por tecla, foco no pausar; ao esconder, foco volta ao palco
+    // para a próxima tecla mostrar os controles de novo.
+    LaunchedEffect(controlesVisiveis, pedirFocoPausa, versaoPedidoPausa, ehTv) {
+        if (controlesVisiveis) {
+            if (ehTv || pedirFocoPausa) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (!runCatching { focoPausaSolicitante.requestFocus() }
+                        .getOrDefault(false)
+                ) {
+                    delay(120)
+                    runCatching { focoPausaSolicitante.requestFocus() }
+                }
+            }
+        } else {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { focoPalcoSolicitante.requestFocus() }
+        }
+    }
+
+    // Voltar previsível em camadas: fecha o teclado (busca do
+    // atalho de canais), depois o painel, depois esconde os
+    // controles e só então sai do player. Este BackHandler é
+    // registrado depois do do App, então ele é chamado primeiro.
+    val tecladoAbertoPlayer = lembrarTecladoAberto()
+    val controladorTecladoPlayer = LocalSoftwareKeyboardController.current
+    val gerenciadorFocoPlayer = LocalFocusManager.current
+    BackHandler {
+        when (acaoVoltarPlayer(
+            painel != null, controlesVisiveis, tecladoAbertoPlayer,
+        )) {
+            AcaoVoltarPlayer.FECHAR_TECLADO -> {
+                // Esconder explicitamente: só mover o foco não
+                // esconde o teclado no projetor. Foco volta pra
+                // categoria atual do painel.
+                controladorTecladoPlayer?.hide()
+                gerenciadorFocoPlayer.clearFocus(force = true)
+                versaoFocoCategoriaPainel++
+                ultimoToque++
+            }
+            AcaoVoltarPlayer.FECHAR_PAINEL -> {
+                controladorTecladoPlayer?.hide()
+                painel = null
+                mostrarControles(focarPausa = true)
+            }
+            AcaoVoltarPlayer.ESCONDER_CONTROLES -> esconderControles()
+            AcaoVoltarPlayer.SAIR -> aoVoltar()
+        }
+    }
+
+    // Layout (v0.2.7): deitado o vídeo ocupa a tela toda e os
+    // controles ficam sobrepostos, aparecendo ao tocar. Antes era
+    // uma coluna: topo + vídeo com peso + título/faixa/Pausar/
+    // ícones sem peso. Em paisagem a altura é curta, os filhos sem
+    // peso eram medidos primeiro e consumiam quase tudo — sobrava
+    // uma tirinha para o vídeo. Em pé: vídeo 16:9 no topo e
+    // informações/controles abaixo, sem espremer o vídeo.
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(NightCores.Fundo)
+            // Controle remoto: com controles escondidos, OK/seta
+            // mostra E põe o foco no pausar (antes só mostrava, e o
+            // foco ficava numa raiz invisível/camada de toque em
+            // tela cheia — opções não navegáveis no projetor).
+            // Com controles visíveis, a tecla segue o caminho
+            // normal do foco e só renova o tempo de exibição.
+            .onPreviewKeyEvent { evento ->
+                val teclaOk = evento.key in listOf(
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter,
+                )
+                val teclaSeta = evento.key in listOf(
+                    Key.DirectionUp, Key.DirectionDown,
+                    Key.DirectionLeft, Key.DirectionRight,
+                )
+                when {
+                    // KeyUp do OK que mostrou os controles: engole,
+                    // senão ele clica no pausar recém-focado.
+                    engolirOk && teclaOk &&
+                        evento.type == KeyEventType.KeyUp -> {
+                        engolirOk = false
+                        true
+                    }
+                    evento.type != KeyEventType.KeyDown -> false
+                    evento.key in listOf(
+                        Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause,
+                    ) -> {
+                        mostrarControles(focarPausa = true)
+                        alternarPausa()
+                        true
+                    }
+                    evento.key == Key.MediaFastForward -> {
+                        mostrarControles(focarPausa = true)
+                        buscar(10_000)
+                        true
+                    }
+                    evento.key == Key.MediaRewind -> {
+                        mostrarControles(focarPausa = true)
+                        buscar(-10_000)
+                        true
+                    }
+                    teclaOk || teclaSeta -> {
+                        ultimoToque++
+                        when {
+                            !controlesVisiveis -> {
+                                mostrarControles(focarPausa = true)
+                                if (teclaOk) engolirOk = true
+                                true
+                            }
+                            // OK com foco no palco (mostrou por toque):
+                            // entra nos controles em vez de não fazer nada.
+                            teclaOk && focoPalco -> {
+                                mostrarControles(focarPausa = true)
+                                engolirOk = true
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        // Palco: guarda o foco (invisível) só enquanto os controles
+        // estão escondidos, para a tecla chegar aqui. Com controles
+        // visíveis e foco neles, ele sai da busca de foco — nunca é
+        // uma parada invisível no meio da navegação.
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(1.dp)
+                .focusProperties {
+                    canFocus = !controlesVisiveis || focoPalco
+                }
+                .focusRequester(focoPalcoSolicitante)
+                .onFocusChanged { focoPalco = it.isFocused }
+                .focusable(),
+        )
+        val deitado = playerDeitado(
+            maxWidth.value, maxHeight.value, telaCheia, emPip,
+        )
+        // Reserva de margem das barras só onde o conteúdo vai
+        // atrás delas: imersivo (deitado) ou Android 15+
+        // (edge-to-edge forçado). Em pé no Android antigo a
+        // janela já nasce abaixo das barras — reservar de novo
+        // dobraria o afastamento.
+        val reservarBarras = deitado || Build.VERSION.SDK_INT >= 35
+        val alturaVideo = alturaVideoEmPeDp(
+            maxWidth.value, maxHeight.value,
+        ).dp
+
+        // Vídeo: deitado tela toda; em pé faixa 16:9 no topo.
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .then(
+                    if (deitado) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.fillMaxWidth().height(alturaVideo)
+                    },
+                )
+                .background(NightCores.VideoFundo),
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exo
+                        useController = false
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { view ->
+                    view.visibility = if (motor == Motor.MEDIA3) {
+                        android.view.View.VISIBLE
+                    } else {
+                        android.view.View.INVISIBLE
+                    }
+                    view.resizeMode = when (proporcao) {
+                        "Preencher" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        "Esticar" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            val mpvLocal = mpv
+            if (mpvLocal != null) AndroidView(
+                factory = { mpvLocal.view },
+                update = {
+                    it.visibility = if (motor == Motor.MPV) {
+                        android.view.View.VISIBLE
+                    } else {
+                        android.view.View.INVISIBLE
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Camada de toque acima do vídeo: tocar mostra/esconde
+            // os controles (pausar é no botão, com controles
+            // visíveis). É gesto, não clickable: clickable em tela
+            // cheia virava um alvo de foco invisível cobrindo o
+            // vídeo e roubava a navegação do controle remoto.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            if (controlesVisiveis) {
+                                esconderControles()
+                            } else {
+                                mostrarControles(focarPausa = ehTv)
+                            }
+                        }
+                    },
+            )
+            if (pedido.aoVivo) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        // Afastado da barra de navegação/recorte
+                        // mesmo quando as barras aparecem junto.
+                        .then(
+                            if (reservarBarras) Modifier.windowInsetsPadding(
+                                InsetsCompose.navigationBarsIgnoringVisibility
+                                    .union(InsetsCompose.displayCutout),
+                            ) else Modifier,
+                        )
+                        .padding(12.dp)
+                        .background(NightCores.SeloFundo.copy(alpha = 0.85f), FormaPilula)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        "● AO VIVO",
+                        color = NightCores.Destaque,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (pausado) {
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .background(NightCores.Destaque, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icones.Play, contentDescription = "Tocar",
+                        tint = NightCores.SobreDestaque, modifier = Modifier.size(34.dp))
+                }
+            }
+        }
+
+        // Topo sobreposto ao vídeo: voltar, título e astro i/N.
+        // Margem da barra de status/recorte reservada sempre
+        // (ignorando visibilidade): no imersivo o conteúdo vai
+        // atrás das barras, e sem isso título/voltar entravam
+        // colados na barra de notificação ao tocar (v0.2.12).
+        // Reservar sempre = sem salto quando as barras somem.
+        if (!emPip && controlesVisiveis) Row(
+            Modifier
+                .align(Alignment.TopCenter)
+                .onFocusChanged { focoTopo = it.hasFocus }
+                .fillMaxWidth()
+                .background(NightCores.Fundo.copy(alpha = 0.72f))
+                .then(
+                    if (reservarBarras) Modifier.windowInsetsPadding(
+                        InsetsCompose.statusBarsIgnoringVisibility
+                            .union(InsetsCompose.displayCutout),
+                    ) else Modifier,
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .focoDpad(FormaPilula)
+                    .clickable { aoVoltar() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icones.Voltar, contentDescription = "Voltar",
+                    tint = NightCores.Texto, modifier = Modifier.size(26.dp))
+            }
+            Text(
+                pedido.titulo,
+                color = NightCores.Texto,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            fonte?.astro?.let { astro ->
+                Icones.doAstro(astro)?.let { icone ->
+                    Icon(
+                        icone, contentDescription = null,
+                        tint = NightCores.Destaque, modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Text(
+                "${fonte?.astro.orEmpty()} ${indiceFonte + 1}/${fontes.size}",
+                color = NightCores.Destaque,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        // Parte de baixo: deitado é faixa sobreposta ao vídeo;
+        // em pé ocupa o espaço abaixo do vídeo.
+        if (!emPip && controlesVisiveis) Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .onFocusChanged { focoBaixo = it.hasFocus }
+                .fillMaxWidth()
+                .then(
+                    if (deitado) {
+                        Modifier.background(NightCores.Fundo.copy(alpha = 0.78f))
+                    } else {
+                        Modifier
+                            .fillMaxHeight()
+                            .padding(top = alturaVideo)
+                            .background(NightCores.Fundo)
+                    },
+                )
+                // Idem embaixo: margem da barra de navegação
+                // reservada sempre — antes dependia da barra
+                // visível e os botões entravam colados nela.
+                .then(
+                    if (reservarBarras) Modifier.windowInsetsPadding(
+                        InsetsCompose.navigationBarsIgnoringVisibility
+                            .union(InsetsCompose.displayCutout),
+                    ) else Modifier,
+                )
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            if (!deitado) {
+                Text(
+                    pedido.titulo,
+                    color = NightCores.Texto,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    pedido.subtitulo,
+                    color = NightCores.TextoSecundario,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // Qual fonte está rodando: visível e legível (ajuste pode esconder).
+            if (ajustes.mostrarIndicadorFonte) Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (deitado) 0.dp else 8.dp)
+                    .background(NightCores.Painel, FormaCard)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    "Fonte ${indiceFonte + 1}/${fontes.size} · " +
+                        "${fonte?.astro.orEmpty()}" +
+                        (fonte?.audio?.let {
+                            " · " + if (it == "dub") "Dublado" else "Legendado"
+                        } ?: "") +
+                        " · Motor ${if (motor == Motor.MEDIA3) "Media3" else "mpv"}" +
+                        " · $estado",
+                    color = NightCores.Destaque,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = if (deitado) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!deitado && !MpvEngine.disponivel) {
+                Text(
+                    "Neste Android o mpv de reserva não roda (exige Android 8+); fica só o Media3.",
+                    color = NightCores.TextoSecundario,
+                    fontSize = 12.sp,
+                )
+            }
+            if (!pedido.aoVivo && duracaoMs > 0) {
+                Slider(
+                    value = fracaoProgresso(posicaoMs, duracaoMs, arrastando),
+                    valueRange = 0f..1f,
+                    onValueChange = { arrastando = it.coerceIn(0f, 1f) },
+                    onValueChangeFinished = {
+                        val fracao = arrastando ?: 0f
+                        val alvo = alvoBuscaMs(fracao, duracaoMs)
+                        runCatching {
+                            if (motor == Motor.MEDIA3) {
+                                exo?.seekTo(alvo)
+                            } else {
+                                mpv?.buscarAbsoluto(alvo / 1000)
+                            }
+                        }
+                        posicaoMs = alvo
+                        arrastando = null
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = NightCores.Destaque,
+                        activeTrackColor = NightCores.Destaque,
+                        inactiveTrackColor = NightCores.Borda,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                        .focoDpad(FormaPilula),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    Text(
+                        formatarTempo(
+                            arrastando?.let { (it * duracaoMs).toLong() }
+                                ?: posicaoMs,
+                        ),
+                        color = NightCores.Destaque,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "-${formatarTempo((duracaoMs - posicaoMs).coerceAtLeast(0))}",
+                        color = NightCores.TextoSecundario,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            // Ações numa linha só (rola se não couber): pausar e
+            // avançar/voltar junto de Fonte/Detalhes/etc. A seta na
+            // borda avisa que rola — botão cortado calado ("Prop…"
+            // no print de o usuário) não pode parecer o último.
+            val estadoAcoes = rememberLazyListState()
+            Box(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+            LazyRow(
+                Modifier.fillMaxWidth(),
+                state = estadoAcoes,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    end = 30.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!pedido.aoVivo) item {
+                    AcaoPlayer(Icones.Retroceder, "Voltar 10s") { buscar(-10_000) }
+                }
+                item {
+                    AcaoPlayer(
+                        if (pausado) Icones.Play else Icones.Pausa,
+                        if (pausado) "Tocar" else "Pausar",
+                        solicitanteFoco = focoPausaSolicitante,
+                    ) { alternarPausa() }
+                }
+                if (!pedido.aoVivo) item {
+                    AcaoPlayer(Icones.Avancar, "Avançar 10s") { buscar(10_000) }
+                }
+                item {
+                    AcaoPlayer(Icones.Fonte, "Fonte") {
+                        painel = if (painel == "fonte") null else "fonte"
+                    }
+                }
+                if (mostrarBotaoFaixas(faixasAudio, faixasLegenda)) item {
+                    AcaoPlayer(Icones.Legenda, "Áudio/Legenda") {
+                        lerFaixas()
+                        painel = if (painel == "faixas") null else "faixas"
+                    }
+                }
+                item {
+                    AcaoPlayer(Icones.Detalhes, "Detalhes") {
+                        painel = if (painel == "detalhes") null else "detalhes"
+                    }
+                }
+                item {
+                    AcaoPlayer(Icones.Proporcao, "Proporção") {
+                        proporcao = when (proporcao) {
+                            "Automática" -> "Preencher"
+                            "Preencher" -> "Esticar"
+                            else -> "Automática"
+                        }
+                        estado = "proporção: $proporcao"
+                    }
+                }
+                item {
+                    AcaoPlayer(
+                        if (favorito) Icones.CoracaoCheio else Icones.Coracao,
+                        "Favoritar",
+                    ) { aoAlternarFavorito() }
+                }
+                if (pipSuportado) item {
+                    AcaoPlayer(Icones.JanelaFlutuante, "Janelinha") {
+                        runCatching {
+                            atividade?.enterPictureInPictureMode(
+                                br.night.proto.PonteJanelaFlutuante.parametros(
+                                    contexto, pausado,
+                                    entradaAutomatica = false,
+                                ),
+                            )
+                        }
+                    }
+                }
+                item {
+                    AcaoPlayer(Icones.TelaCheia, "Tela cheia") { alternarTelaCheia() }
+                }
+                item {
+                    AcaoPlayer(
+                        if (pedido.aoVivo) Icones.Tv else Icones.Listas,
+                        pedido.rotuloExtra,
+                    ) {
+                        if (pedido.todosCanais.isNotEmpty()) {
+                            painel = if (painel == "canais") null else "canais"
+                        } else {
+                            painel = if (painel == "detalhes") null else "detalhes"
+                        }
+                    }
+                }
+            }
+            if (estadoAcoes.canScrollForward) {
+                Text(
+                    "›",
+                    color = NightCores.Destaque,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .background(NightCores.Painel, CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                )
+            }
+            if (estadoAcoes.canScrollBackward) {
+                Text(
+                    "‹",
+                    color = NightCores.Destaque,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .background(NightCores.Painel, CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                )
+            }
+            }
+
+            // Painel (fonte/detalhes/canais): deitado rola dentro de
+            // um teto sobre o vídeo; em pé usa o espaço que sobra.
+            when (painel) {
+                "fonte", "detalhes", "faixas" -> Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (deitado) {
+                                Modifier.heightIn(max = 210.dp)
+                            } else {
+                                Modifier.weight(1f)
+                            },
+                        )
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (painel == "faixas") {
+                        Text(
+                            "Áudio e legenda",
+                            color = NightCores.Texto,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                        )
+                        if (faixasAudio.size > 1) {
+                            TextoSecundario("Áudio")
+                            faixasAudio.forEach { faixa ->
+                                LinhaFaixa(faixa) { selecionarFaixa(faixa) }
+                            }
+                        }
+                        if (faixasLegenda.isNotEmpty()) {
+                            TextoSecundario("Legenda")
+                            LinhaFaixa(
+                                FaixaMidia(
+                                    "legenda", null, "Desligada",
+                                    faixasLegenda.none { it.selecionada }, -1, -1,
+                                ),
+                            ) { desligarLegenda() }
+                            faixasLegenda.forEach { faixa ->
+                                LinhaFaixa(faixa) { selecionarFaixa(faixa) }
+                            }
+                        }
+                        if (!mostrarBotaoFaixas(faixasAudio, faixasLegenda)) {
+                            TextoSecundario(
+                                "Esta fonte não traz áudio ou legenda " +
+                                    "extra neste motor.",
+                            )
+                        }
+                    }
+                    if (painel == "detalhes") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                pedido.titulo,
+                                color = NightCores.Texto,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                            )
+                            Text(
+                                listOf(
+                                    pedido.subtitulo,
+                                    "Fonte ${indiceFonte + 1}/${fontes.size} · " +
+                                        fonte?.astro.orEmpty(),
+                                    "Motor " +
+                                        if (motor == Motor.MEDIA3) "Media3" else "mpv",
+                                    estado,
+                                ).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = NightCores.TextoSecundario,
+                                fontSize = 14.sp,
+                            )
+                            // Detalhe do último erro inteiro aqui
+                            // (sem maxLines: não corta, não duplica a
+                            // mensagem curta da faixa).
+                            ultimoErro?.let { erro ->
+                                Text(
+                                    "Último erro: $erro",
+                                    color = NightCores.TextoSecundario,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        }
+                    }
+                    if (painel != "faixas") {
+                    // Mesmo seletor do detalhe: abas de áudio com
+                    // contagem, menu suspenso e Testar fontes ao lado.
+                    // Trocar de fonte aqui não sai do vídeo.
+                    SeletorFontes(
+                        fontes = fontes,
+                        selecionada = indiceFonte,
+                        astroLembrado = pedido.astroLembrado,
+                        receitas = receitas,
+                        motorReceita = motorReceita,
+                        audioPadrao = ajustes.audioPadrao,
+                        rotuloAtiva = "Ativa",
+                        focoInicial = true,
+                    ) { indice ->
+                        tentativas.clear()
+                        fontesTentadas.clear()
+                        ordemCiclo = ordemCicloFontes(fontes, indice)
+                        indiceFonte = indice
+                        motor = motorInicial()
+                        ultimoErro = null
+                        tentativaManual++
+                        ultimoToque++
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BotaoSecundario(
+                            if (motor == Motor.MEDIA3) "Usar mpv" else "Usar Media3",
+                            Modifier.weight(1f),
+                        ) {
+                            tentativas.clear()
+                            fontesTentadas.remove(indiceFonte)
+                            motor = if (motor == Motor.MEDIA3) Motor.MPV else Motor.MEDIA3
+                            // Sem endereço resolvido (resolução falhou),
+                            // trocar de motor sozinho não tenta nada:
+                            // resolve de novo.
+                            if (resolvida == null) tentativaManual++
+                            ultimoToque++
+                        }
+                        BotaoSecundario(
+                            "Próxima fonte",
+                            Modifier.weight(1f),
+                            habilitado = ordemCiclo.size > 1,
+                        ) {
+                            // Próxima do ciclo (mesmo áudio, dando a
+                            // volta); seleção manual reinicia o ciclo
+                            // a partir dela.
+                            val posicao = ordemCiclo.indexOf(indiceFonte)
+                            val alvo = ordemCiclo[
+                                (posicao + 1).mod(ordemCiclo.size)
+                            ]
+                            tentativas.clear()
+                            fontesTentadas.clear()
+                            ordemCiclo = ordemCicloFontes(fontes, alvo)
+                            indiceFonte = alvo
+                            motor = motorInicial()
+                            ultimoErro = null
+                            tentativaManual++
+                            ultimoToque++
+                        }
+                    }
+                    }
+                }
+                "canais" -> {
+                    // Atalho de canais (v0.2.8): categorias para
+                    // trocar (não só a atual), busca em todos e o
+                    // canal tocando marcado. Selecionar troca direto
+                    // no player, mantendo tela cheia/orientação —
+                    // sem passar pelo detalhe.
+                    val categorias = remember(pedido.todosCanais) {
+                        categoriasDeCanais(pedido.todosCanais)
+                    }
+                    val visiveis = remember(
+                        pedido.todosCanais, categoriaPainel, buscaCanais,
+                    ) {
+                        filtrarCanaisPainel(
+                            pedido.todosCanais, categoriaPainel, buscaCanais,
+                        )
+                    }
+                    val gerenciadorFoco = LocalFocusManager.current
+                    EsconderTecladoAoSair()
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (deitado) {
+                                    Modifier.heightIn(max = 300.dp)
+                                } else {
+                                    Modifier.weight(1f)
+                                },
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = buscaCanais,
+                            onValueChange = {
+                                buscaCanais = it
+                                ultimoToque++
+                            },
+                            label = { Text("Buscar em todos os canais") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Search,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    gerenciadorFoco.moveFocus(
+                                        FocusDirection.Down,
+                                    )
+                                },
+                            ),
+                            trailingIcon = {
+                                if (buscaCanais.isNotEmpty()) {
+                                    Box(
+                                        Modifier.size(48.dp)
+                                            .focoDpad(FormaPilula)
+                                            .clickable { buscaCanais = "" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icones.Fechar,
+                                            contentDescription = "Limpar busca",
+                                            tint = NightCores.TextoSecundario,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                                .esconderTecladoAoPerderFoco(),
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item {
+                                Chip(
+                                    "Todas", pedido.todosCanais.size,
+                                    categoriaPainel == null && buscaCanais.isBlank(),
+                                    solicitarFoco = categoriaPainel == null,
+                                    chaveFoco = versaoFocoCategoriaPainel,
+                                ) {
+                                    categoriaPainel = null
+                                    buscaCanais = ""
+                                    ultimoToque++
+                                }
+                            }
+                            items(categorias, key = { it.first }) { (nome, qtd) ->
+                                Chip(
+                                    nome, qtd,
+                                    categoriaPainel == nome &&
+                                        buscaCanais.isBlank(),
+                                    solicitarFoco = categoriaPainel == nome,
+                                    chaveFoco = versaoFocoCategoriaPainel,
+                                ) {
+                                    categoriaPainel = nome
+                                    buscaCanais = ""
+                                    ultimoToque++
+                                }
+                            }
+                        }
+                        if (visiveis.isEmpty()) {
+                            Text(
+                                "Nenhum canal encontrado.",
+                                color = NightCores.TextoSecundario,
+                                fontSize = 14.sp,
+                            )
+                        }
+                        LazyColumn(
+                            Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            itemsIndexed(
+                                visiveis,
+                                key = { i, c -> "$i|" + c.nome + "|" + c.categoria },
+                            ) { _, canal ->
+                                val tocando = canal.nome == pedido.titulo &&
+                                    canal.categoria == pedido.categoriaAtual
+                                Box {
+                                    CardCanal(canal) { aoTrocarCanal(canal) }
+                                    if (tocando) {
+                                        Text(
+                                            "● Tocando",
+                                            color = NightCores.Destaque,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 6.dp, end = 12.dp)
+                                                .background(
+                                                    NightCores.SeloFundo.copy(
+                                                        alpha = 0.9f,
+                                                    ),
+                                                    FormaPilula,
+                                                )
+                                                .padding(
+                                                    horizontal = 8.dp,
+                                                    vertical = 2.dp,
+                                                ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinhaFaixa(faixa: FaixaMidia, aoClicar: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (faixa.selecionada) NightCores.Selecionado
+                else NightCores.Painel,
+                FormaCard,
+            )
+            .focoDpad()
+            .clickable { aoClicar() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            faixa.rotulo,
+            color = NightCores.Texto,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f),
+        )
+        if (faixa.selecionada) {
+            Text(
+                "Atual",
+                color = NightCores.Destaque,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AcaoPlayer(
+    icone: androidx.compose.ui.graphics.vector.ImageVector,
+    rotulo: String,
+    solicitanteFoco: FocusRequester? = null,
+    aoClicar: () -> Unit,
+) {
+    Column(
+        Modifier
+            .widthIn(min = 68.dp)
+            .heightIn(min = 64.dp)
+            .focoDpad(FormaCard)
+            .then(
+                if (solicitanteFoco != null) {
+                    Modifier.focusRequester(solicitanteFoco)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable { aoClicar() }
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+    ) {
+        Icon(icone, contentDescription = rotulo, tint = NightCores.Texto,
+            modifier = Modifier.size(24.dp))
+        Text(
+            rotulo, color = NightCores.TextoSecundario, fontSize = 12.sp,
+            lineHeight = 15.sp, maxLines = 1, softWrap = false,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+private fun formatarTempo(ms: Long): String {
+    val totalSeg = ms / 1000
+    val h = totalSeg / 3600
+    val m = (totalSeg % 3600) / 60
+    val s = totalSeg % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+private fun tocarExo(
+    contexto: android.content.Context,
+    exo: ExoPlayer,
+    fonte: Fonte,
+    resolvida: FonteResolvida,
+    posicaoInicialMs: Long,
+) {
+    val http = DefaultHttpDataSource.Factory()
+        .setUserAgent(resolvida.agente ?: Http.UA_NAVEGADOR)
+        .setDefaultRequestProperties(resolvida.cabecalhos)
+        .setAllowCrossProtocolRedirects(true)
+    val fabrica = DefaultMediaSourceFactory(contexto).setDataSourceFactory(http)
+    fonte.chave?.let { chave ->
+        val json = jsonClearKey(chave)
+        if (json != null) {
+            fabrica.setDrmSessionManagerProvider {
+                DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(
+                        C.CLEARKEY_UUID,
+                        FrameworkMediaDrm.DEFAULT_PROVIDER,
+                    )
+                    .build(LocalMediaDrmCallback(json.toByteArray(Charsets.UTF_8)))
+            }
+        }
+    }
+    val item = MediaItem.Builder()
+        .setUri(resolvida.endereco)
+        .setMimeType(mimeDe(resolvida.manifesto))
+        .build()
+    exo.setMediaSource(fabrica.createMediaSource(item))
+    exo.prepare()
+    if (posicaoInicialMs > 0) exo.seekTo(posicaoInicialMs)
+    exo.playWhenReady = true
+}
+
+/**
+ * Mime pelo manifesto EFETIVO da fonte resolvida (receita > lista >
+ * extensão): HLS disfarçado de .txt entra como HLS, não como
+ * progressivo — sem isso o Media3 recusava a fonte que resolvia.
+ */
+private fun mimeDe(manifesto: String?): String? = when (manifesto) {
+    "hls" -> MimeTypes.APPLICATION_M3U8
+    "dash" -> MimeTypes.APPLICATION_MPD
+    "ts" -> "video/mp2t"
+    else -> null
+}
+
+private fun jsonClearKey(chave: String): String? {
+    val (kidHex, keyHex) = chave.split(":").takeIf { it.size == 2 } ?: return null
+    fun hexParaBase64Url(hex: String): String {
+        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        return Base64.encodeToString(
+            bytes,
+            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+        )
+    }
+    return JSONObject()
+        .put(
+            "keys",
+            JSONArray().put(
+                JSONObject()
+                    .put("kty", "oct")
+                    .put("kid", hexParaBase64Url(kidHex))
+                    .put("k", hexParaBase64Url(keyHex)),
+            ),
+        )
+        .put("type", "temporary")
+        .toString()
+}
+
+/**
+ * Barras do sistema no player. [imersivo] = deitado/tela cheia:
+ * conteúdo atrás das barras (sem pular quando elas aparecem) e
+ * barras escondidas, salvo quando [mostrar] (controles visíveis).
+ * Fora do imersivo restaura o normal. API 30+ usa o controlador
+ * novo (deslizar da borda mostra transitório, gesto de voltar
+ * segue funcionando); Android 7–10 usa as flags clássicas com
+ * IMMERSIVE_STICKY, pelo mesmo motivo.
+ */
+internal fun aplicarBarrasSistema(
+    atividade: Activity,
+    imersivo: Boolean,
+    mostrar: Boolean,
+) {
+    val janela = atividade.window ?: return
+    if (Build.VERSION.SDK_INT >= 30) {
+        janela.setDecorFitsSystemWindows(!imersivo)
+        val controlador = janela.insetsController ?: return
+        controlador.systemBarsBehavior =
+            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val barras = WindowInsets.Type.statusBars() or
+            WindowInsets.Type.navigationBars()
+        if (imersivo && !mostrar) controlador.hide(barras)
+        else controlador.show(barras)
+    } else {
+        @Suppress("DEPRECATION")
+        janela.decorView.systemUiVisibility = if (imersivo) {
+            var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            if (!mostrar) {
+                flags = flags or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+            flags
+        } else {
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+}

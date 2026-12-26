@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 7.0/7.1.1 não conhece a raiz ISRG Root X1 (Let's Encrypt):
+     sem ela, HTTPS de vários hosts falha no celular velho. A raiz atual
+     vai embutida e soma às do sistema — nada de "confiar em tudo".
+     Cleartext liberado porque parte dos canais ainda é http://. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

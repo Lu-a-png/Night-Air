@@ -1,0 +1,212 @@
+package br.night.proto.data
+
+import java.text.Normalizer
+import java.util.Locale
+
+/** Minúsculas sem acento, para busca/ordenação/identidade. */
+fun normalizarTexto(texto: String): String =
+    Normalizer.normalize(texto.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .trim()
+
+/**
+ * Nome de lista: o que a pessoa digitou (aparado, no máximo 60 caracteres);
+ * vazio cai na sugestão pelo tipo detectado. Nunca o link como nome.
+ */
+fun nomeDeLista(digitado: String?, tipo: String): String {
+    val limpo = digitado?.trim()?.take(60)?.trim().orEmpty()
+    if (limpo.isNotEmpty()) return limpo
+    return when (tipo) {
+        "canais" -> "Canais"
+        "vod" -> "Filmes e séries"
+        else -> "Minha lista"
+    }
+}
+
+/** Identidade estável de item p/ favorito/recente: sobrevive a reimportação. */
+fun chaveItem(tipo: String, titulo: String, ano: Int? = null, categoria: String? = null): String =
+    listOf(tipo, normalizarTexto(titulo), ano?.toString().orEmpty(), normalizarTexto(categoria.orEmpty()))
+        .joinToString("|")
+
+/**
+ * Rótulo do chip de categoria: nome + contagem ("Canais 24h · 71").
+ * Nome em branco nunca vira chip só de número.
+ */
+fun rotuloCategoria(nome: String, contagem: Int?): String {
+    val limpo = nome.trim().ifBlank { "Sem categoria" }
+    return if (contagem != null) "$limpo · ${formatarNumero(contagem)}" else limpo
+}
+
+/**
+ * Índices das abas da barra inferior/trilho (0 Início, 1 Guia,
+ * 2 Favoritos, 3 Listas, 4 Ajustes). A Guia só aparece com o ajuste
+ * ligado; o padrão do ajuste é DESLIGADO (pedido do o usuário).
+ */
+fun indicesAbasVisiveis(mostrarGuia: Boolean): List<Int> =
+    if (mostrarGuia) listOf(0, 1, 2, 3, 4) else listOf(0, 2, 3, 4)
+
+/** Número com separador de milhar pt-BR: 1783 -> "1.783". */
+fun formatarNumero(valor: Int): String =
+    String.format(Locale("pt", "BR"), "%,d", valor)
+
+/** Frase clara do progresso de importação (nada de "arquivo 17 de 27" solto). */
+fun fraseProgressoImportacao(oQue: String, parte: Int, total: Int): String =
+    "Importando $oQue: parte $parte de $total…"
+
+/**
+ * Índice da aba de áudio que abre primeiro, conforme o ajuste.
+ * [abas] traz os códigos presentes ("dub"/"leg"/"outras"); se o áudio
+ * preferido não existir neste título, abre na primeira aba que houver.
+ */
+fun indiceAbaAudioPadrao(abas: List<String>, audioPadrao: String): Int {
+    val codigo = when (audioPadrao) {
+        "Legendado" -> "leg"
+        "Outras" -> "outras"
+        else -> "dub"
+    }
+    val indice = abas.indexOf(codigo)
+    return if (indice >= 0) indice else 0
+}
+
+/** Teto de altura do vídeo pelo ajuste de qualidade (Automática = 1080p). */
+fun tetoAlturaVideo(qualidadeMaxima: String): Int = when (qualidadeMaxima) {
+    "720p" -> 720
+    "480p" -> 480
+    else -> 1080
+}
+
+/**
+ * Layout do player: deitado (paisagem, tela cheia ou janela
+ * flutuante) o vídeo ocupa a tela toda e os controles ficam
+ * sobrepostos; em pé o vídeo fica no topo em 16:9 e informações/
+ * controles vão abaixo, sem espremer o vídeo.
+ */
+fun playerDeitado(
+    larguraDp: Float,
+    alturaDp: Float,
+    telaCheia: Boolean,
+    emPip: Boolean,
+): Boolean = emPip || telaCheia || larguraDp > alturaDp
+
+/**
+ * Altura do vídeo em pé: 16:9 pela largura, com teto de 45% da
+ * altura da tela para sobrar lugar para informações e controles
+ * mesmo em tela baixa.
+ */
+fun alturaVideoEmPeDp(larguraDp: Float, alturaDp: Float): Float =
+    minOf(larguraDp * 9f / 16f, alturaDp * 0.45f).coerceAtLeast(0f)
+
+/** Tamanho da área do vídeo (largura x altura, em dp) por modo. */
+fun tamanhoVideoDp(
+    larguraDp: Float,
+    alturaDp: Float,
+    telaCheia: Boolean,
+    emPip: Boolean,
+): Pair<Float, Float> =
+    if (playerDeitado(larguraDp, alturaDp, telaCheia, emPip)) {
+        larguraDp to alturaDp
+    } else {
+        larguraDp to alturaVideoEmPeDp(larguraDp, alturaDp)
+    }
+
+/**
+ * Fração da barra de progresso (0 = início, 1 = fim). Arrastando
+ * manda na barra; sem arrastar, vale posição/duração. Sempre
+ * dentro de 0..1, mesmo com duração desconhecida ou posição
+ * herdada de outro título.
+ */
+fun fracaoProgresso(posicaoMs: Long, duracaoMs: Long, arrastando: Float?): Float {
+    if (arrastando != null) return arrastando.coerceIn(0f, 1f)
+    if (duracaoMs <= 0) return 0f
+    return (posicaoMs.toFloat() / duracaoMs.toFloat()).coerceIn(0f, 1f)
+}
+
+/** Alvo da busca ao soltar a barra: fração arrastada x duração. */
+fun alvoBuscaMs(fracao: Float, duracaoMs: Long): Long =
+    (fracao.coerceIn(0f, 1f) * duracaoMs.coerceAtLeast(0)).toLong()
+
+/**
+ * Barras do sistema (notificação + navegação) no player: deitado/
+ * tela cheia é modo imersivo — barras escondidas, aparecem junto
+ * com os controles ao tocar e somem com eles. Em pé, fora do
+ * player e na janela flutuante, barras normais.
+ */
+fun barrasSistemaVisiveis(
+    deitado: Boolean,
+    controlesVisiveis: Boolean,
+    emPip: Boolean,
+): Boolean = emPip || !deitado || controlesVisiveis
+
+/** Categorias dos canais com contagem, em ordem alfabética. */
+fun categoriasDeCanais(canais: List<Canal>): List<Pair<String, Int>> =
+    canais.groupingBy { it.categoria }.eachCount()
+        .entries.sortedBy { normalizarTexto(it.key) }
+        .map { it.key to it.value }
+
+/**
+ * Canais do atalho dentro do player: filtra pela categoria escolhida
+ * (null = Todas) e pela busca (sem acento/caixa, nome ou categoria).
+ * Buscar vale na lista inteira, não só na categoria aberta.
+ */
+fun filtrarCanaisPainel(
+    canais: List<Canal>,
+    categoria: String?,
+    busca: String,
+): List<Canal> {
+    val termo = normalizarTexto(busca)
+    return canais.filter { canal ->
+        (termo.isNotEmpty() || categoria == null || canal.categoria == categoria) &&
+            (termo.isEmpty() ||
+                normalizarTexto(canal.nome).contains(termo) ||
+                normalizarTexto(canal.categoria).contains(termo))
+    }
+}
+
+/** O que o botão voltar faz numa tela com campo de texto/painel. */
+enum class AcaoVoltar { FECHAR_TECLADO, FECHAR_PAINEL, VOLTAR_TELA }
+
+/**
+ * Voltar em camadas: teclado aberto fecha primeiro (escondendo o
+ * teclado explicitamente — mover o foco sozinho NÃO esconde no
+ * projetor, print de 24/12), depois o painel, só então a tela.
+ */
+fun acaoVoltar(tecladoAberto: Boolean, painelAberto: Boolean): AcaoVoltar = when {
+    tecladoAberto -> AcaoVoltar.FECHAR_TECLADO
+    painelAberto -> AcaoVoltar.FECHAR_PAINEL
+    else -> AcaoVoltar.VOLTAR_TELA
+}
+
+/** O que o botão voltar faz dentro do player, nesta ordem. */
+enum class AcaoVoltarPlayer {
+    FECHAR_TECLADO, FECHAR_PAINEL, ESCONDER_CONTROLES, SAIR
+}
+
+/**
+ * Voltar no player é previsível: primeiro fecha o teclado (busca
+ * do atalho de canais), depois o painel aberto
+ * (Fonte/Detalhes/Canais), depois esconde os controles e só então
+ * sai do player. Nunca sai direto com teclado/painel/controles.
+ */
+fun acaoVoltarPlayer(
+    painelAberto: Boolean,
+    controlesVisiveis: Boolean,
+    tecladoAberto: Boolean = false,
+): AcaoVoltarPlayer = when {
+    tecladoAberto -> AcaoVoltarPlayer.FECHAR_TECLADO
+    painelAberto -> AcaoVoltarPlayer.FECHAR_PAINEL
+    controlesVisiveis -> AcaoVoltarPlayer.ESCONDER_CONTROLES
+    else -> AcaoVoltarPlayer.SAIR
+}
+
+/**
+ * Auto-hide dos controles (4 s): só some sozinho tocando, sem
+ * painel aberto e sem foco do controle remoto dentro dos
+ * controles. Com foco neles, painel aberto ou pausado, fica.
+ */
+fun controlesPodemSumirSozinhos(
+    controlesVisiveis: Boolean,
+    pausado: Boolean,
+    painelAberto: Boolean,
+    focoNosControles: Boolean,
+): Boolean = controlesVisiveis && !pausado && !painelAberto &&
+    !focoNosControles

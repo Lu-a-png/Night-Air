@@ -1,0 +1,14 @@
+.gradle/
+.gradle-home/
+.kotlin/
+build/
+app/build/
+local-repo/
+signing/
+*.keystore
+*.jks
+*.apk
+*.aab
+*.zip
+*.log
+local.properties
