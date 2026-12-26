@@ -67,6 +67,7 @@ import br.night.proto.data.Http
 import br.night.proto.data.ListaInfo
 import br.night.proto.data.LogoLoader
 import br.night.proto.data.OPCOES_AUDIO
+import br.night.proto.data.OPCOES_ESTILO_PLAYER
 import br.night.proto.data.OPCOES_MOTOR
 import br.night.proto.data.OPCOES_ORDENACAO
 import br.night.proto.data.OPCOES_PROPORCAO
@@ -627,6 +628,34 @@ internal fun TelaAjustes(
                                 "."
                             },
                     )
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Rotulo("Estilo do player")
+                    SegmentadoValores(OPCOES_ESTILO_PLAYER, ajustes.estiloPlayer) {
+                        ajustes.estiloPlayer = it
+                        salvar()
+                    }
+                    Ajuda(
+                        "A Imersivo: controles translúcidos que somem. " +
+                            "B Lateral: ferramentas em coluna à direita. " +
+                            "C Gestos: deslizar muda brilho/volume, " +
+                            "toque duplo avança/volta. " +
+                            "D Dividido: painel de fontes/áudio/info " +
+                            "à direita sem cobrir o vídeo.",
+                    )
+                }
+            }
+            item {
+                CartaoInterruptor(
+                    "Gestos no player",
+                    ajustes.gestosPlayer,
+                    subtitulo = "Estilo C: esquerda brilho, direita " +
+                        "volume, toque duplo avança/volta",
+                ) {
+                    ajustes.gestosPlayer = it
+                    salvar()
                 }
             }
             item {

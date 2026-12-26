@@ -159,6 +159,11 @@ val OPCOES_PROPORCAO: List<Pair<String, String>> = listOf(
  * valeria para filme/série). Nada decorativo — decisão nomeada
  * no relatório da v0.2.16.
  */
+/** Estilos do player (imagem da imagem aprovada, v0.2.21): A-D. */
+val OPCOES_ESTILO_PLAYER: List<Pair<String, String>> = listOf(
+    "Imersivo" to "A · Imersivo", "Lateral" to "B · Lateral",
+    "Gestos" to "C · Gestos", "Dividido" to "D · Dividido",
+)
 val OPCOES_ORDENACAO: List<Pair<String, String>> = listOf(
     "Nome" to "Nome", "Categoria" to "Categoria",
 )

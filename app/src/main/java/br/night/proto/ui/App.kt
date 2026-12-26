@@ -915,15 +915,17 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         .background(NightCores.Painel)
                         .navigationBarsPadding()
                         .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
                 ) {
-                    // Cada aba visível ocupa a mesma fatia: sem
-                    // buraco onde a Guia desligada estaria.
+                    // Abas agrupadas no centro com largura fixa:
+                    // sem buraco onde a Guia desligada estaria
+                    // nem abas espalhadas (v0.2.21).
                     abasVisiveis.forEach { indice ->
                         ItemNavegacao(
                             icone = ABAS[indice].first,
                             rotulo = ABAS[indice].second,
                             ativo = aba == indice,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.width(84.dp),
                         ) { aba = indice }
                     }
                 }
@@ -1230,7 +1232,7 @@ private fun TelaInicio(
     }
 
     if (paisagem) {
-        // Modelo C (escolhido pelo usuário em 2026-12-24): menu
+        // Modelo C (escolhido por usuário em 2026-12-24): menu
         // lateral + coluna de categorias + grade ocupando o resto.
         // Vale para celular deitado, TV e projetor — sem o corte
         // de altura que jogava o celular deitado na faixa apertada.

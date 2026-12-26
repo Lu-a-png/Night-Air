@@ -72,6 +72,10 @@ class Ajustes(
     janelaFlutuante: Boolean = false,
     /** Fontes de EPG (XMLTV), uma por linha; padrão nas listas dele. */
     fontesEpg: String = FONTES_EPG_PADRAO.joinToString("\n"),
+    /** Imersivo | Lateral | Gestos | Dividido — estilo do player. */
+    estiloPlayer: String = "Imersivo",
+    /** Gestos do estilo C (brilho/volume/toque duplo). */
+    gestosPlayer: Boolean = true,
 ) {
     // Observáveis: ligar/desligar reflete na barra e na tela na hora.
     var trocaAutomatica by mutableStateOf(trocaAutomatica)
@@ -89,6 +93,8 @@ class Ajustes(
     var ordenacao by mutableStateOf(ordenacao)
     var janelaFlutuante by mutableStateOf(janelaFlutuante)
     var fontesEpg by mutableStateOf(fontesEpg)
+    var estiloPlayer by mutableStateOf(estiloPlayer)
+    var gestosPlayer by mutableStateOf(gestosPlayer)
 }
 
 /**
@@ -209,6 +215,8 @@ class Estado(
                 put("mostrarGuia", ajustes.mostrarGuia)
                 put("proporcao", ajustes.proporcao)
                 put("motorPreferido", ajustes.motorPreferido)
+                put("estiloPlayer", ajustes.estiloPlayer)
+                put("gestosPlayer", ajustes.gestosPlayer)
                 put("qualidadeMaxima", ajustes.qualidadeMaxima)
                 put("audioPadrao", ajustes.audioPadrao)
                 put("atualizarAoAbrir", ajustes.atualizarAoAbrir)
@@ -296,6 +304,8 @@ fun lerAjustesJson(o: JSONObject): Ajustes = Ajustes(
     mostrarGuia = o.optBoolean("mostrarGuia", false),
     proporcao = o.optString("proporcao", "Automática").ifEmpty { "Automática" },
     motorPreferido = o.optString("motorPreferido", "Automático").ifEmpty { "Automático" },
+    estiloPlayer = o.optString("estiloPlayer", "Imersivo").ifEmpty { "Imersivo" },
+    gestosPlayer = o.optBoolean("gestosPlayer", true),
     qualidadeMaxima = o.optString("qualidadeMaxima", "Automática").ifEmpty { "Automática" },
     audioPadrao = o.optString("audioPadrao", "Dublado").ifEmpty { "Dublado" },
     atualizarAoAbrir = o.optBoolean("atualizarAoAbrir", false),

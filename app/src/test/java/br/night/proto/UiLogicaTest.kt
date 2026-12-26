@@ -19,6 +19,7 @@ import br.night.proto.data.acaoVoltar
 import br.night.proto.data.AcaoVoltarPlayer
 import br.night.proto.data.acaoVoltarPlayer
 import br.night.proto.data.controlesPodemSumirSozinhos
+import br.night.proto.data.transportePodeSumirSozinho
 import br.night.proto.data.rotuloCategoria
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -169,6 +170,22 @@ class UiLogicaTest {
             AcaoVoltarPlayer.SAIR,
             acaoVoltarPlayer(painelAberto = false, controlesVisiveis = false),
         )
+        // Em pé voltar sai direto, sem esconder controle antes.
+        assertEquals(
+            AcaoVoltarPlayer.SAIR,
+            acaoVoltarPlayer(
+                painelAberto = false, controlesVisiveis = true,
+                deitado = false,
+            ),
+        )
+    }
+
+    @Test
+    fun transporteSomeSozinhoTocandoSemPainel() {
+        assertEquals(true, transportePodeSumirSozinho(true, false, false))
+        assertEquals(false, transportePodeSumirSozinho(true, true, false))
+        assertEquals(false, transportePodeSumirSozinho(true, false, true))
+        assertEquals(false, transportePodeSumirSozinho(false, false, false))
     }
 
     @Test

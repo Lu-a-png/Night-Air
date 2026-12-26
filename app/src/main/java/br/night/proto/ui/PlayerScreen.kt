@@ -12,6 +12,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import android.media.AudioManager
+import android.content.Context
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.focusable
@@ -119,6 +122,7 @@ import br.night.proto.data.AcaoVoltarPlayer
 import br.night.proto.data.acaoVoltarPlayer
 import br.night.proto.data.alvoBuscaMs
 import br.night.proto.data.controlesPodemSumirSozinhos
+import br.night.proto.data.transportePodeSumirSozinho
 import br.night.proto.data.barrasSistemaVisiveis
 import br.night.proto.data.categoriasDeCanais
 import br.night.proto.data.filtrarCanaisPainel
@@ -216,12 +220,17 @@ fun PlayerScreen(
     // a faixa mostra só a mensagem curta, sem parêntese cortado.
     var ultimoErro by remember { mutableStateOf<String?>(null) }
     var resolvida by remember { mutableStateOf<Pair<Int, FonteResolvida>?>(null) }
-    var painel by remember { mutableStateOf<String?>(null) }
+    var painel by remember { mutableStateOf<String?>(if (ajustes.estiloPlayer == "Dividido") "fonte" else null) }
     var proporcao by remember { mutableStateOf(ajustes.proporcao) }
     var pausado by remember { mutableStateOf(false) }
     var telaCheia by remember { mutableStateOf(pedido.telaCheiaInicial) }
     // Controles só ao tocar no vídeo; somem sozinhos sem toque.
     var controlesVisiveis by remember { mutableStateOf(true) }
+    // Transporte sobre o vídeo some sozinho também em pé
+    // (v0.2.21): a parte de baixo fica, o play/pause não.
+    var transporteVisivel by remember { mutableStateOf(true) }
+    val estiloPlayer = ajustes.estiloPlayer
+    var indicadorGesto by remember { mutableStateOf<String?>(null) }
     // Rolagem da parte de baixo fora do if de visibilidade:
     // recriar o estado ao esconder/mostrar resetava a rolagem
     // e parecia travada (print do usuário, v0.2.19).
@@ -246,6 +255,7 @@ fun PlayerScreen(
 
     fun mostrarControles(focarPausa: Boolean) {
         controlesVisiveis = true
+        transporteVisivel = true
         ultimoToque++
         pedirFocoPausa = focarPausa
         if (focarPausa) versaoPedidoPausa++
@@ -256,6 +266,7 @@ fun PlayerScreen(
         // controles deixaria o foco atrás do overlay.
         painel = null
         controlesVisiveis = false
+        transporteVisivel = false
         pedirFocoPausa = false
     }
     var arrastando by remember { mutableStateOf<Float?>(null) }
@@ -846,6 +857,16 @@ fun PlayerScreen(
             controlesVisiveis = false
         }
     }
+    LaunchedEffect(transporteVisivel, pausado, painel, ultimoToque) {
+        if (transportePodeSumirSozinho(
+                transporteVisivel, pausado, painel != null,
+            )
+        ) {
+            delay(4_000)
+            transporteVisivel = false
+            if (deitadoAgora) controlesVisiveis = false
+        }
+    }
     // Modo imersivo (v0.2.8): deitado/tela cheia as barras do
     // sistema (notificação + navegação) ficam escondidas e só
     // aparecem junto com os controles ao tocar, sumindo com eles
@@ -907,6 +928,7 @@ fun PlayerScreen(
     BackHandler {
         when (acaoVoltarPlayer(
             painel != null, controlesVisiveis, tecladoAbertoPlayer,
+            deitado = deitadoAgora,
         )) {
             AcaoVoltarPlayer.FECHAR_TECLADO -> {
                 // Esconder explicitamente: só mover o foco não
@@ -1086,8 +1108,43 @@ fun PlayerScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures { toque ->
+                    .pointerInput(estiloPlayer, ajustes.gestosPlayer) {
+                        if (estiloPlayer == "Gestos" && ajustes.gestosPlayer) {
+                            detectVerticalDragGestures { mudanca, arrasto ->
+                                val esquerda = mudanca.position.x < size.width / 2f
+                                if (esquerda) {
+                                    val act = atividade
+                                    if (act != null) {
+                                        val lp = act.window.attributes
+                                        val atual = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                                        lp.screenBrightness = (atual - arrasto / size.height).coerceIn(0.05f, 1f)
+                                        act.window.attributes = lp
+                                        indicadorGesto = "Brilho " + (lp.screenBrightness * 100).toInt() + "%"
+                                    }
+                                } else {
+                                    val am = contexto.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                    if (am != null) {
+                                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                        val atual = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        val novo = (atual - (arrasto / size.height * max).toInt()).coerceIn(0, max)
+                                        am.setStreamVolume(AudioManager.STREAM_MUSIC, novo, 0)
+                                        indicadorGesto = "Volume " + (novo * 100 / max.coerceAtLeast(1)) + "%"
+                                    }
+                                }
+                                ultimoToque++
+                            }
+                        }
+                    }
+                    .pointerInput(estiloPlayer, ajustes.gestosPlayer) {
+                        detectTapGestures(
+                            onDoubleTap = { toque ->
+                                if (estiloPlayer == "Gestos" && ajustes.gestosPlayer && !pedido.aoVivo) {
+                                    buscar(if (toque.x < size.width / 2f) -10_000 else 10_000)
+                                    indicadorGesto = if (toque.x < size.width / 2f) "-10s" else "+10s"
+                                    mostrarControles(focarPausa = ehTv)
+                                }
+                            },
+                        ) { toque ->
                             // Centro do vídeo = pausar/retomar na
                             // hora (v0.2.19): antes o primeiro
                             // toque só abria as opções e o clique
@@ -1105,6 +1162,8 @@ fun PlayerScreen(
                                 mostrarControles(focarPausa = ehTv)
                             } else if (controlesVisiveis && deitado) {
                                 esconderControles()
+                            } else if (!deitado && transporteVisivel) {
+                                transporteVisivel = false
                             } else {
                                 mostrarControles(focarPausa = ehTv)
                             }
@@ -1114,7 +1173,7 @@ fun PlayerScreen(
 
             // Transporte dentro do vídeo (folha): -10, pausar/tocar
             // grande no meio, +10; progresso e tempos na base.
-            if (!emPip && controlesVisiveis) {
+            if (!emPip && transporteVisivel) {
                 Row(
                     Modifier.align(Alignment.Center)
                         .padding(bottom = if (deitado) 110.dp else 0.dp),
@@ -1247,7 +1306,7 @@ fun PlayerScreen(
                     )
                 }
             }
-            if (pausado && !controlesVisiveis) {
+            if (pausado && !transporteVisivel) {
                 Box(
                     Modifier
                         .align(Alignment.Center)
@@ -1277,7 +1336,7 @@ fun PlayerScreen(
                 .align(Alignment.TopCenter)
                 .onFocusChanged { focoTopo = it.hasFocus }
                 .fillMaxWidth()
-                .background(NightCores.Fundo.copy(alpha = 0.92f))
+                .background(NightCores.Fundo.copy(alpha = 0.55f))
                 // Toque na faixa não cai pra camada do vídeo
                 // (não esconde os controles nem pausa sem querer).
                 .pointerInput(Unit) { detectTapGestures { } }
@@ -1342,7 +1401,7 @@ fun PlayerScreen(
                 )
                 .padding(8.dp)
                 .size(48.dp)
-                .background(NightCores.Fundo.copy(alpha = 0.72f), FormaPilula)
+                .background(NightCores.Fundo.copy(alpha = 0.45f), FormaPilula)
                 .focoDpad(FormaPilula)
                 .clickable { aoVoltar() },
             contentAlignment = Alignment.Center,
@@ -1361,7 +1420,7 @@ fun PlayerScreen(
                 .then(
                     if (deitado) {
                         Modifier
-                            .background(NightCores.Fundo.copy(alpha = 0.94f))
+                            .background(NightCores.Fundo.copy(alpha = 0.60f))
                             .pointerInput(Unit) {
                                 detectTapGestures { }
                             }
@@ -1419,7 +1478,7 @@ fun PlayerScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = if (deitado) 0.dp else 12.dp)
-                    .background(NightCores.Painel, FormaCard)
+                    .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
                     .padding(horizontal = 16.dp, vertical = if (deitado) 8.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1476,7 +1535,7 @@ fun PlayerScreen(
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .background(NightCores.Painel, FormaCard)
+                            .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
                             .padding(
                                 horizontal = 16.dp,
                                 vertical = if (deitado) 8.dp else 14.dp,
@@ -1562,7 +1621,7 @@ fun PlayerScreen(
                     TextoSecundario("Começa em $contagemProximo s")
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(NightCores.Painel, FormaCard)
+                            .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1633,7 +1692,7 @@ fun PlayerScreen(
                 if (resolvida == null) tentativaManual++
                 ultimoToque++
             }
-            Row(
+            if (estiloPlayer != "Lateral" && estiloPlayer != "Gestos") Row(
                 Modifier.fillMaxWidth().padding(top = if (deitado) 6.dp else 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.Top,
@@ -1757,7 +1816,7 @@ fun PlayerScreen(
                         TextoSecundario("A seguir")
                         Row(
                             Modifier.fillMaxWidth()
-                                .background(NightCores.Painel, FormaCard)
+                                .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement =
@@ -1794,7 +1853,7 @@ fun PlayerScreen(
                 // Sem rolagem própria: painel dentro da coluna que
                 // já rola = rolagem aninhada travando a de fora.
                 // Quem rola é a parte de baixo inteira, uma só.
-                "fonte", "detalhes", "faixas" -> Column(
+                "detalhes", "faixas" -> Column(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -1903,93 +1962,6 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                    }
-                    if (painel != "faixas") {
-                    // Mesmo seletor do detalhe: abas de áudio com
-                    // contagem, menu suspenso e Testar fontes ao lado.
-                    // Trocar de fonte aqui não sai do vídeo.
-                    SeletorFontes(
-                        fontes = fontes,
-                        selecionada = indiceFonte,
-                        astroLembrado = pedido.astroLembrado,
-                        receitas = receitas,
-                        motorReceita = motorReceita,
-                        audioPadrao = ajustes.audioPadrao,
-                        rotuloAtiva = "Tocando",
-                        focoInicial = true,
-                        comAudio = !pedido.aoVivo,
-                        titulo = if (pedido.aoVivo) {
-                            "Fontes de ${pedido.titulo}"
-                        } else {
-                            "Áudio e fonte"
-                        },
-                        aoTocarSelecionada = { painel = null },
-                    ) { indice ->
-                        tentativas.clear()
-                        fontesTentadas.clear()
-                        ordemCiclo = ordemCicloFontes(fontes, indice)
-                        indiceFonte = indice
-                        motor = motorInicial()
-                        ultimoErro = null
-                        tentativaManual++
-                        ultimoToque++
-                    }
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .background(NightCores.Painel, FormaCard)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "Trocar de fonte se falhar",
-                            color = NightCores.Texto,
-                            fontSize = 15.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        androidx.compose.material3.Switch(
-                            checked = ajustes.trocaAutomatica,
-                            onCheckedChange = {
-                                ajustes.trocaAutomatica = it
-                                aoSalvarAjustes()
-                            },
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BotaoSecundario(
-                            if (motor == Motor.MEDIA3) "Usar mpv" else "Usar Media3",
-                            Modifier.weight(1f),
-                        ) {
-                            tentativas.clear()
-                            fontesTentadas.remove(indiceFonte)
-                            motor = if (motor == Motor.MEDIA3) Motor.MPV else Motor.MEDIA3
-                            // Sem endereço resolvido (resolução falhou),
-                            // trocar de motor sozinho não tenta nada:
-                            // resolve de novo.
-                            if (resolvida == null) tentativaManual++
-                            ultimoToque++
-                        }
-                        BotaoSecundario(
-                            "Próxima fonte",
-                            Modifier.weight(1f),
-                            habilitado = ordemCiclo.size > 1,
-                        ) {
-                            // Próxima do ciclo (mesmo áudio, dando a
-                            // volta); seleção manual reinicia o ciclo
-                            // a partir dela.
-                            val posicao = ordemCiclo.indexOf(indiceFonte)
-                            val alvo = ordemCiclo[
-                                (posicao + 1).mod(ordemCiclo.size)
-                            ]
-                            tentativas.clear()
-                            fontesTentadas.clear()
-                            ordemCiclo = ordemCicloFontes(fontes, alvo)
-                            indiceFonte = alvo
-                            motor = motorInicial()
-                            ultimoErro = null
-                            tentativaManual++
-                            ultimoToque++
-                        }
-                    }
                     }
                 }
                 "canais" -> {
@@ -2134,6 +2106,170 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Estilo B: ferramentas em coluna à direita.
+        if (!emPip && estiloPlayer == "Lateral" && controlesVisiveis) Column(
+            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
+                .background(NightCores.Fundo.copy(alpha = 0.55f), FormaCard)
+                .padding(vertical = 10.dp, horizontal = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AcaoPlayer(Icones.Legenda, "Áudio", compacto = true) { lerFaixas(); painel = if (painel == "faixas") null else "faixas" }
+            AcaoPlayer(Icones.Fonte, "Fonte", compacto = true) { painel = if (painel == "fonte") null else "fonte" }
+            AcaoPlayer(Icones.Atualizar, "Motor", compacto = true) {
+                tentativas.clear(); fontesTentadas.remove(indiceFonte)
+                motor = if (motor == Motor.MEDIA3) Motor.MPV else Motor.MEDIA3
+                if (resolvida == null) tentativaManual++; ultimoToque++
+            }
+            AcaoPlayer(Icones.TelaCheia, "Tela", compacto = true) { alternarTelaCheia() }
+            AcaoPlayer(Icones.Detalhes, "Info", compacto = true) { painel = if (painel == "detalhes") null else "detalhes" }
+        }
+        // Estilo C: só Opções + indicador de gesto.
+        if (!emPip && estiloPlayer == "Gestos" && transporteVisivel) Box(
+            Modifier.align(Alignment.BottomEnd).padding(14.dp)
+                .background(NightCores.Fundo.copy(alpha = 0.55f), FormaPilula)
+                .focoDpad(FormaPilula)
+                .clickable { painel = if (painel == "detalhes") null else "detalhes"; mostrarControles(focarPausa = ehTv) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) { Text("··· Opções", color = NightCores.Destaque, fontWeight = FontWeight.Bold) }
+        indicadorGesto?.let { texto ->
+            Box(
+                Modifier.align(Alignment.Center).padding(bottom = 120.dp)
+                    .background(NightCores.Fundo.copy(alpha = 0.65f), FormaPilula)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) { Text(texto, color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+            LaunchedEffect(texto, ultimoToque) { delay(900); indicadorGesto = null }
+        }
+        // Aba lateral de fontes (v0.2.21): trocar de fonte sem
+        // consumir a tela toda — gaveta translúcida à direita,
+        // vídeo continua visível atrás. Voltar fecha a aba
+        // primeiro (BackHandler fecha painel antes de sair).
+        if (!emPip && (painel == "fonte" || (estiloPlayer == "Dividido" && painel in listOf("faixas", "detalhes")))) Column(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 340.dp)
+                .background(NightCores.Fundo.copy(alpha = 0.88f))
+                .pointerInput(Unit) { detectTapGestures { } }
+                .then(
+                    if (reservarBarras) Modifier.windowInsetsPadding(
+                        InsetsCompose.statusBarsIgnoringVisibility
+                            .union(InsetsCompose.navigationBarsIgnoringVisibility)
+                            .union(InsetsCompose.displayCutout),
+                    ) else Modifier,
+                )
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (estiloPlayer == "Dividido") Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOf("fonte" to "Fontes", "faixas" to "Áudio", "detalhes" to "Info").forEach { (id, rotulo) ->
+                    Text(rotulo, color = if (painel == id) NightCores.Destaque else NightCores.TextoSecundario,
+                        fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                        modifier = Modifier.focoDpad(FormaPilula).clickable { if (id == "faixas") lerFaixas(); painel = id }.padding(6.dp))
+                }
+            }
+            if (painel == "fonte") {
+                    // Mesmo seletor do detalhe: abas de áudio com
+                    // contagem, menu suspenso e Testar fontes ao lado.
+                    // Trocar de fonte aqui não sai do vídeo.
+                    SeletorFontes(
+                        fontes = fontes,
+                        selecionada = indiceFonte,
+                        astroLembrado = pedido.astroLembrado,
+                        receitas = receitas,
+                        motorReceita = motorReceita,
+                        audioPadrao = ajustes.audioPadrao,
+                        rotuloAtiva = "Tocando",
+                        focoInicial = true,
+                        comAudio = !pedido.aoVivo,
+                        titulo = if (pedido.aoVivo) {
+                            "Fontes de ${pedido.titulo}"
+                        } else {
+                            "Áudio e fonte"
+                        },
+                        aoTocarSelecionada = { painel = null },
+                    ) { indice ->
+                        tentativas.clear()
+                        fontesTentadas.clear()
+                        ordemCiclo = ordemCicloFontes(fontes, indice)
+                        indiceFonte = indice
+                        motor = motorInicial()
+                        ultimoErro = null
+                        tentativaManual++
+                        ultimoToque++
+                    }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Trocar de fonte se falhar",
+                            color = NightCores.Texto,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.Switch(
+                            checked = ajustes.trocaAutomatica,
+                            onCheckedChange = {
+                                ajustes.trocaAutomatica = it
+                                aoSalvarAjustes()
+                            },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BotaoSecundario(
+                            if (motor == Motor.MEDIA3) "Usar mpv" else "Usar Media3",
+                            Modifier.weight(1f),
+                        ) {
+                            tentativas.clear()
+                            fontesTentadas.remove(indiceFonte)
+                            motor = if (motor == Motor.MEDIA3) Motor.MPV else Motor.MEDIA3
+                            // Sem endereço resolvido (resolução falhou),
+                            // trocar de motor sozinho não tenta nada:
+                            // resolve de novo.
+                            if (resolvida == null) tentativaManual++
+                            ultimoToque++
+                        }
+                        BotaoSecundario(
+                            "Próxima fonte",
+                            Modifier.weight(1f),
+                            habilitado = ordemCiclo.size > 1,
+                        ) {
+                            // Próxima do ciclo (mesmo áudio, dando a
+                            // volta); seleção manual reinicia o ciclo
+                            // a partir dela.
+                            val posicao = ordemCiclo.indexOf(indiceFonte)
+                            val alvo = ordemCiclo[
+                                (posicao + 1).mod(ordemCiclo.size)
+                            ]
+                            tentativas.clear()
+                            fontesTentadas.clear()
+                            ordemCiclo = ordemCicloFontes(fontes, alvo)
+                            indiceFonte = alvo
+                            motor = motorInicial()
+                            ultimoErro = null
+                            tentativaManual++
+                            ultimoToque++
+                        }
+                    }
+            }
+            if (estiloPlayer == "Dividido" && painel == "faixas") {
+                Text("Áudio e legenda", color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                faixasAudio.forEach { faixa -> LinhaFaixa(faixa) { selecionarFaixa(faixa) } }
+                faixasLegenda.forEach { faixa -> LinhaFaixa(faixa) { selecionarFaixa(faixa) } }
+                if (!mostrarBotaoFaixas(faixasAudio, faixasLegenda)) TextoSecundario("Sem áudio ou legenda extra neste motor.")
+            }
+            if (estiloPlayer == "Dividido" && painel == "detalhes") {
+                Text(pedido.titulo, color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                TextoSecundario(pedido.subtitulo)
+                TextoSecundario("Motor: " + if (motor == Motor.MEDIA3) "Media3" else "mpv")
             }
         }
     }

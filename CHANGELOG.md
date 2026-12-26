@@ -5,6 +5,7 @@ A versão mais recente fica no topo.
 
 | Versão | Destaque |
 | --- | --- |
+| [0.2.21](changelog/0.2.21.md) | Quatro estilos de player, aba lateral de fontes, pause transitório |
 | [0.2.20](changelog/0.2.20.md) | Rolagem do player em pé corrigida e rótulos sem corte |
 | [0.2.19](changelog/0.2.19.md) | Toque pausa, acordeões de temporada e áudio, orientação pelo sensor |
 | [0.2.18](changelog/0.2.18.md) | Baixar e atualizar no app, telas no desenho aprovado, botão de motor |

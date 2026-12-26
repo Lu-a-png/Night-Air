@@ -191,12 +191,27 @@ fun acaoVoltarPlayer(
     painelAberto: Boolean,
     controlesVisiveis: Boolean,
     tecladoAberto: Boolean = false,
+    deitado: Boolean = true,
 ): AcaoVoltarPlayer = when {
     tecladoAberto -> AcaoVoltarPlayer.FECHAR_TECLADO
     painelAberto -> AcaoVoltarPlayer.FECHAR_PAINEL
+    // Em pé os controles de baixo são a tela: voltar sai do
+    // player direto, sem esconder controle antes (v0.2.21).
+    !deitado -> AcaoVoltarPlayer.SAIR
     controlesVisiveis -> AcaoVoltarPlayer.ESCONDER_CONTROLES
     else -> AcaoVoltarPlayer.SAIR
 }
+
+/**
+ * Transporte sobre o vídeo (play/pause/-10/+10) some sozinho em
+ * 4 s também em pé — a parte de baixo fica, o ícone não
+ * (v0.2.21). Pausado ou com painel aberto, fica visível.
+ */
+fun transportePodeSumirSozinho(
+    transporteVisivel: Boolean,
+    pausado: Boolean,
+    painelAberto: Boolean,
+): Boolean = transporteVisivel && !pausado && !painelAberto
 
 /**
  * Auto-hide dos controles (4 s): só deitado/tela cheia, tocando, sem
