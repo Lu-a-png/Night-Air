@@ -6,6 +6,8 @@ import br.night.proto.data.indiceAbaAudioPadrao
 import br.night.proto.data.indicesAbasVisiveis
 import br.night.proto.data.alvoBuscaMs
 import br.night.proto.data.alturaVideoEmPeDp
+import br.night.proto.data.linhasSegmentado
+import br.night.proto.data.reservaLateralDp
 import br.night.proto.data.fracaoProgresso
 import br.night.proto.data.playerDeitado
 import br.night.proto.data.tamanhoVideoDp
@@ -79,6 +81,24 @@ class UiLogicaTest {
         assertEquals(360f to 202.5f, tamanhoVideoDp(360f, 800f, false, false))
         // Tela baixa: teto de 45% da altura, sobra lugar pros controles.
         assertEquals(180f, alturaVideoEmPeDp(360f, 400f), 0.01f)
+    }
+
+    @Test
+    fun lateralReservaEspacoProConteudoNaoPassarPorBaixo() {
+        // Coluna visível: conteúdo de baixo encolhe 88 dp.
+        assertEquals(88f, reservaLateralDp("Lateral", true, false), 0.01f)
+        // Sem coluna (outro estilo, controles escondidos, PiP): zero.
+        assertEquals(0f, reservaLateralDp("Imersivo", true, false), 0.01f)
+        assertEquals(0f, reservaLateralDp("Lateral", false, false), 0.01f)
+        assertEquals(0f, reservaLateralDp("Lateral", true, true), 0.01f)
+    }
+
+    @Test
+    fun segmentadoDeQuatroOpcoesViraGrade2x2() {
+        // Estilos do player: rótulo inteiro, sem reticências.
+        assertEquals(listOf(2, 2), linhasSegmentado(4))
+        assertEquals(listOf(3), linhasSegmentado(3))
+        assertEquals(listOf(2), linhasSegmentado(2))
     }
 
     @Test

@@ -277,6 +277,7 @@ fun BotaoPrimario(
                 color = NightCores.SobreDestaque,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -320,6 +321,7 @@ fun BotaoSecundario(
             color = if (habilitado) NightCores.Texto else NightCores.TextoSecundario,
             fontWeight = FontWeight.SemiBold,
             fontSize = 15.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             )

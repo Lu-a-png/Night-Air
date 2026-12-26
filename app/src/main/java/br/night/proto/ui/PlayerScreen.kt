@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -127,6 +128,7 @@ import br.night.proto.data.barrasSistemaVisiveis
 import br.night.proto.data.categoriasDeCanais
 import br.night.proto.data.filtrarCanaisPainel
 import br.night.proto.data.alturaVideoEmPeDp
+import br.night.proto.data.reservaLateralDp
 import br.night.proto.data.fracaoProgresso
 import br.night.proto.data.playerDeitado
 import br.night.proto.data.tetoAlturaVideo
@@ -1336,7 +1338,7 @@ fun PlayerScreen(
                 .align(Alignment.TopCenter)
                 .onFocusChanged { focoTopo = it.hasFocus }
                 .fillMaxWidth()
-                .background(NightCores.Fundo.copy(alpha = 0.55f))
+                .background(NightCores.Fundo.copy(alpha = 0.82f))
                 // Toque na faixa não cai pra camada do vídeo
                 // (não esconde os controles nem pausa sem querer).
                 .pointerInput(Unit) { detectTapGestures { } }
@@ -1420,7 +1422,7 @@ fun PlayerScreen(
                 .then(
                     if (deitado) {
                         Modifier
-                            .background(NightCores.Fundo.copy(alpha = 0.60f))
+                            .background(NightCores.Fundo.copy(alpha = 0.85f))
                             .pointerInput(Unit) {
                                 detectTapGestures { }
                             }
@@ -1452,7 +1454,17 @@ fun PlayerScreen(
                         Modifier.verticalScroll(rolagemBaixo)
                     },
                 )
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                // Estilo Lateral: o conteúdo encolhe pela largura
+                // da coluna de ferramentas — nada passa por baixo
+                // dela (v0.2.22, print cortando "Trocar fonte").
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp + reservaLateralDp(
+                        estiloPlayer, controlesVisiveis, emPip,
+                    ).dp,
+                    top = 10.dp,
+                    bottom = 28.dp,
+                ),
         ) {
             if (!deitado) {
                 Text(
@@ -1478,7 +1490,7 @@ fun PlayerScreen(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = if (deitado) 0.dp else 12.dp)
-                    .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
+                    .background(NightCores.Painel, FormaCard)
                     .padding(horizontal = 16.dp, vertical = if (deitado) 8.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1535,7 +1547,7 @@ fun PlayerScreen(
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
+                            .background(NightCores.Painel, FormaCard)
                             .padding(
                                 horizontal = 16.dp,
                                 vertical = if (deitado) 8.dp else 14.dp,
@@ -1621,7 +1633,7 @@ fun PlayerScreen(
                     TextoSecundario("Começa em $contagemProximo s")
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
+                            .background(NightCores.Painel, FormaCard)
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1791,17 +1803,25 @@ fun PlayerScreen(
                         it.nome == pedido.titulo &&
                             it.categoria == pedido.categoriaAtual
                     }
-                    val proximoCanal = pedido.todosCanais[
-                        (indiceAtual + 1).mod(pedido.todosCanais.size)
-                    ]
+                    // Próximos canais da lista (não só um): a área
+                    // abaixo do vídeo não fica um vão morto depois
+                    // do primeiro cartão (v0.2.22).
+                    val proximosCanais = (1..6).map { passo ->
+                        pedido.todosCanais[
+                            (indiceAtual + passo)
+                                .mod(pedido.todosCanais.size)
+                        ]
+                    }.distinctBy { it.nome + "|" + it.categoria }
                     Column(
                         Modifier.padding(top = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TextoSecundario("Trocar de canal")
-                        Box {
-                            CardCanal(proximoCanal) {
-                                aoTrocarCanal(proximoCanal)
+                        proximosCanais.forEach { canalProximo ->
+                            Box {
+                                CardCanal(canalProximo) {
+                                    aoTrocarCanal(canalProximo)
+                                }
                             }
                         }
                     }
@@ -1816,7 +1836,7 @@ fun PlayerScreen(
                         TextoSecundario("A seguir")
                         Row(
                             Modifier.fillMaxWidth()
-                                .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
+                                .background(NightCores.Painel, FormaCard)
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement =
@@ -1890,16 +1910,20 @@ fun PlayerScreen(
                         }
                     }
                     if (painel == "detalhes") {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                pedido.titulo,
-                                color = NightCores.Texto,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Em pé o título e o subtítulo já estão
+                            // logo acima: não duplicar (v0.2.22).
+                            if (deitado) {
+                                Text(
+                                    pedido.titulo,
+                                    color = NightCores.Texto,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                )
+                            }
                             Text(
                                 listOf(
-                                    pedido.subtitulo,
+                                    if (deitado) pedido.subtitulo else "",
                                     "Fonte ${indiceFonte + 1}/${fontes.size} · " +
                                         fonte?.astro.orEmpty(),
                                     "Motor " +
@@ -1924,8 +1948,12 @@ fun PlayerScreen(
                                     Arrangement.spacedBy(10.dp),
                             ) {
                                 BotaoSecundario(
-                                    "Proporção: $proporcao",
+                                    "Proporção · " + when (proporcao) {
+                                        "Automática" -> "Auto"
+                                        else -> proporcao
+                                    },
                                     Modifier.weight(1f),
+                                    alturaMinima = 56,
                                 ) {
                                     proporcao = when (proporcao) {
                                         "Automática" -> "Preencher"
@@ -1940,12 +1968,14 @@ fun PlayerScreen(
                                         "Favoritar"
                                     },
                                     Modifier.weight(1f),
+                                    alturaMinima = 56,
                                 ) { aoAlternarFavorito() }
                             }
                             if (pipSuportado) {
                                 BotaoSecundario(
                                     "Janelinha (PiP)",
                                     Modifier.fillMaxWidth(),
+                                    alturaMinima = 56,
                                 ) {
                                     runCatching {
                                         atividade
@@ -2109,28 +2139,56 @@ fun PlayerScreen(
             }
         }
 
-        // Estilo B: ferramentas em coluna à direita.
-        if (!emPip && estiloPlayer == "Lateral" && controlesVisiveis) Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
-                .background(NightCores.Fundo.copy(alpha = 0.55f), FormaCard)
-                .padding(vertical = 10.dp, horizontal = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        // Estilo B: ferramentas em coluna à direita, no espaço
+        // reservado dela (o conteúdo de baixo encolhe — ver
+        // reservaLateralDp). Margem das barras do sistema
+        // reservada: deitado a navegação fica à direita e cortava
+        // os ícones quando aparecia junto com os controles.
+        // Deitado os itens encolhem: 5 x 80 dp não cabem na
+        // altura curta e a coluna vazava pelas bordas.
+        if (!emPip && estiloPlayer == "Lateral" && controlesVisiveis &&
+            painel != "fonte"
+        ) Column(
+            Modifier.align(Alignment.CenterEnd)
+                .then(
+                    if (reservarBarras) Modifier.windowInsetsPadding(
+                        InsetsCompose.statusBarsIgnoringVisibility
+                            .union(InsetsCompose.navigationBarsIgnoringVisibility)
+                            .union(InsetsCompose.displayCutout),
+                    ) else Modifier,
+                )
+                .padding(end = 10.dp)
+                .background(NightCores.Fundo.copy(alpha = 0.88f), FormaCard)
+                .border(1.dp, NightCores.Borda, FormaCard)
+                .padding(vertical = 8.dp, horizontal = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (deitado) 2.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AcaoPlayer(Icones.Legenda, "Áudio", compacto = true) { lerFaixas(); painel = if (painel == "faixas") null else "faixas" }
-            AcaoPlayer(Icones.Fonte, "Fonte", compacto = true) { painel = if (painel == "fonte") null else "fonte" }
-            AcaoPlayer(Icones.Atualizar, "Motor", compacto = true) {
+            val alturaAcao = if (deitado) 56 else 80
+            AcaoPlayer(Icones.Legenda, "Áudio", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { lerFaixas(); painel = if (painel == "faixas") null else "faixas" }
+            AcaoPlayer(Icones.Fonte, "Fonte", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { painel = if (painel == "fonte") null else "fonte" }
+            AcaoPlayer(Icones.Atualizar, "Motor", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) {
                 tentativas.clear(); fontesTentadas.remove(indiceFonte)
                 motor = if (motor == Motor.MEDIA3) Motor.MPV else Motor.MEDIA3
                 if (resolvida == null) tentativaManual++; ultimoToque++
             }
-            AcaoPlayer(Icones.TelaCheia, "Tela", compacto = true) { alternarTelaCheia() }
-            AcaoPlayer(Icones.Detalhes, "Info", compacto = true) { painel = if (painel == "detalhes") null else "detalhes" }
+            AcaoPlayer(Icones.TelaCheia, "Tela", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { alternarTelaCheia() }
+            AcaoPlayer(Icones.Detalhes, "Info", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { painel = if (painel == "detalhes") null else "detalhes" }
         }
         // Estilo C: só Opções + indicador de gesto.
-        if (!emPip && estiloPlayer == "Gestos" && transporteVisivel) Box(
-            Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                .background(NightCores.Fundo.copy(alpha = 0.55f), FormaPilula)
+        if (!emPip && estiloPlayer == "Gestos" && transporteVisivel &&
+            painel == null
+        ) Box(
+            Modifier.align(Alignment.BottomEnd)
+                .then(
+                    if (reservarBarras) Modifier.windowInsetsPadding(
+                        InsetsCompose.navigationBarsIgnoringVisibility
+                            .union(InsetsCompose.displayCutout),
+                    ) else Modifier,
+                )
+                .padding(14.dp)
+                .background(NightCores.Fundo.copy(alpha = 0.88f), FormaPilula)
+                .border(1.dp, NightCores.Borda, FormaPilula)
                 .focoDpad(FormaPilula)
                 .clickable { painel = if (painel == "detalhes") null else "detalhes"; mostrarControles(focarPausa = ehTv) }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -2143,17 +2201,33 @@ fun PlayerScreen(
             ) { Text(texto, color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
             LaunchedEffect(texto, ultimoToque) { delay(900); indicadorGesto = null }
         }
-        // Aba lateral de fontes (v0.2.21): trocar de fonte sem
-        // consumir a tela toda — gaveta translúcida à direita,
-        // vídeo continua visível atrás. Voltar fecha a aba
-        // primeiro (BackHandler fecha painel antes de sair).
-        if (!emPip && (painel == "fonte" || (estiloPlayer == "Dividido" && painel in listOf("faixas", "detalhes")))) Column(
+        // Aba lateral de fontes: gaveta OPACA à direita sobre um
+        // véu que escurece o resto por igual (v0.2.22). Antes era
+        // translúcida e o fundo vazava por dentro dela, colidindo
+        // com título e botões de baixo (print). Tocar no véu ou
+        // voltar fecha a aba primeiro.
+        if (!emPip && (painel == "fonte" ||
+                (estiloPlayer == "Dividido" &&
+                    painel in listOf("faixas", "detalhes")))
+        ) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Color.Black
+                            .copy(alpha = 0.55f),
+                    )
+                    .pointerInput(Unit) {
+                        detectTapGestures { painel = null }
+                    },
+            )
+            Column(
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .fillMaxWidth(0.88f)
-                .widthIn(max = 340.dp)
-                .background(NightCores.Fundo.copy(alpha = 0.88f))
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 360.dp)
+                .background(NightCores.Fundo)
+                .border(1.dp, NightCores.Borda)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .then(
                     if (reservarBarras) Modifier.windowInsetsPadding(
@@ -2166,6 +2240,21 @@ fun PlayerScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    "Fechar",
+                    color = NightCores.Destaque,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .focoDpad(FormaPilula)
+                        .clickable { painel = null }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
             if (estiloPlayer == "Dividido") Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 listOf("fonte" to "Fontes", "faixas" to "Áudio", "detalhes" to "Info").forEach { (id, rotulo) ->
                     Text(rotulo, color = if (painel == id) NightCores.Destaque else NightCores.TextoSecundario,
@@ -2205,7 +2294,7 @@ fun PlayerScreen(
                     }
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(NightCores.Painel.copy(alpha = 0.82f), FormaCard)
+                            .background(NightCores.Painel, FormaCard)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -2271,6 +2360,7 @@ fun PlayerScreen(
                 TextoSecundario(pedido.subtitulo)
                 TextoSecundario("Motor: " + if (motor == Motor.MEDIA3) "Media3" else "mpv")
             }
+            }
         }
     }
 }
@@ -2316,11 +2406,12 @@ private fun AcaoPlayer(
     solicitanteFoco: FocusRequester? = null,
     modifier: Modifier = Modifier,
     compacto: Boolean = false,
+    alturaMinima: Int = if (compacto) 80 else 92,
     aoClicar: () -> Unit,
 ) {
     Column(
         modifier
-            .heightIn(min = if (compacto) 80.dp else 92.dp)
+            .heightIn(min = alturaMinima.dp)
             .focoDpad(FormaCard)
             .then(
                 if (solicitanteFoco != null) {

@@ -96,6 +96,34 @@ fun playerDeitado(
 fun alturaVideoEmPeDp(larguraDp: Float, alturaDp: Float): Float =
     minOf(larguraDp * 9f / 16f, alturaDp * 0.45f).coerceAtLeast(0f)
 
+/**
+ * Largura reservada à coluna de ferramentas do estilo Lateral
+ * (v0.2.22): a coluna flutuava POR CIMA dos cartões de baixo,
+ * cortando "Trocar fonte" e o cartão do canal seguinte (print).
+ * Com a reserva, o conteúdo de baixo encolhe e nada passa por
+ * baixo da coluna. Sem coluna visível, reserva zero.
+ */
+fun reservaLateralDp(
+    estiloPlayer: String,
+    controlesVisiveis: Boolean,
+    emPip: Boolean,
+): Float = if (estiloPlayer == "Lateral" && controlesVisiveis && !emPip) {
+    88f
+} else {
+    0f
+}
+
+/**
+ * Linhas do segmentado de Ajustes (v0.2.22): até 3 opções cabem
+ * numa linha; 4 ou mais viram grade 2x2 — os estilos do player
+ * ("A · Imersivo"…) truncavam com reticências numa linha só.
+ */
+fun linhasSegmentado(totalOpcoes: Int): List<Int> = when {
+    totalOpcoes <= 3 -> listOf(totalOpcoes)
+    totalOpcoes == 4 -> listOf(2, 2)
+    else -> listOf(3, totalOpcoes - 3)
+}
+
 /** Tamanho da área do vídeo (largura x altura, em dp) por modo. */
 fun tamanhoVideoDp(
     larguraDp: Float,

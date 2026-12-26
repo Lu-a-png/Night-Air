@@ -82,6 +82,7 @@ import br.night.proto.data.formatarMb
 import br.night.proto.data.formatarNumero
 import br.night.proto.data.fracaoCache
 import br.night.proto.data.indiceOpcao
+import br.night.proto.data.linhasSegmentado
 import br.night.proto.data.nomeAmigavelFonteEpg
 import br.night.proto.data.opcoesComAtual
 import br.night.proto.data.resumoArmazenamento
@@ -346,12 +347,41 @@ internal fun TelaAjustes(
         aoEscolher: (String) -> Unit,
     ) {
         val selecionada = indiceOpcao(valorAtual, opcoes)
-        Segmentado(
-            opcoes = opcoes.map { it.second },
-            selecionada = selecionada,
-            modifier = Modifier.fillMaxWidth(),
-            solicitarFocoEm = if (focoInicial) selecionada else null,
-        ) { indice -> aoEscolher(opcoes[indice].first) }
+        // 4+ opções em grade (2x2 nos estilos do player): numa
+        // linha só os rótulos truncavam com reticências.
+        val linhas = linhasSegmentado(opcoes.size)
+        if (linhas.size == 1) {
+            Segmentado(
+                opcoes = opcoes.map { it.second },
+                selecionada = selecionada,
+                modifier = Modifier.fillMaxWidth(),
+                solicitarFocoEm = if (focoInicial) selecionada else null,
+            ) { indice -> aoEscolher(opcoes[indice].first) }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                var inicio = 0
+                linhas.forEach { quantas ->
+                    val fatia = opcoes.subList(inicio, inicio + quantas)
+                    val baseFatia = inicio
+                    Segmentado(
+                        opcoes = fatia.map { it.second },
+                        selecionada = selecionada - baseFatia,
+                        modifier = Modifier.fillMaxWidth(),
+                        solicitarFocoEm = if (
+                            focoInicial &&
+                            selecionada in baseFatia until baseFatia + quantas
+                        ) {
+                            selecionada - baseFatia
+                        } else {
+                            null
+                        },
+                    ) { indice ->
+                        aoEscolher(opcoes[baseFatia + indice].first)
+                    }
+                    inicio += quantas
+                }
+            }
+        }
     }
 
     @Composable
@@ -531,7 +561,7 @@ internal fun TelaAjustes(
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp),
                     ) {
                         items(resultados, key = { it.grupo + "|" + it.nome }) { item ->
                             Row(
@@ -575,7 +605,7 @@ internal fun TelaAjustes(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp),
                     ) {
                         itensGrade(grupos, key = { it.first }) { grupo ->
                             CartaoGrupo(grupo, grupoFoco, versaoFocoInicio) {
@@ -588,7 +618,7 @@ internal fun TelaAjustes(
                     LazyColumn(
                         Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp),
                     ) {
                         items(grupos, key = { it.first }) { grupo ->
                             CartaoGrupo(grupo, grupoFoco, versaoFocoInicio) {
@@ -606,7 +636,7 @@ internal fun TelaAjustes(
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item { CabecalhoSubpagina("Reprodução") }
             item {
@@ -739,7 +769,7 @@ internal fun TelaAjustes(
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item { CabecalhoSubpagina("Listas") }
             if (estado.listas.isEmpty()) {
@@ -876,7 +906,7 @@ internal fun TelaAjustes(
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item { CabecalhoSubpagina("Guia (EPG)") }
             item {
@@ -1154,7 +1184,7 @@ internal fun TelaAjustes(
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item { CabecalhoSubpagina("Armazenamento") }
             item {
@@ -1368,7 +1398,7 @@ internal fun TelaAjustes(
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item { CabecalhoSubpagina("Sobre") }
             item {
@@ -1711,7 +1741,7 @@ internal fun TelaAjustes(
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
             item { CabecalhoSubpagina("Licenças") }
             items(licencas, key = { it.first }) { (nome, texto) ->

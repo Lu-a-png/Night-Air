@@ -684,7 +684,7 @@ fun DetalheCanal(
                 }
             }
             item {
-                Box(Modifier.padding(bottom = 24.dp)) {
+                Box(Modifier.padding(bottom = 48.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextoSecundario("Fontes")
                         SeletorFontes(
@@ -1156,7 +1156,7 @@ fun DetalheVod(
                     CapaEInfo()
                 }
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxHeight().padding(bottom = 24.dp),
+                    Modifier.weight(1f).fillMaxHeight().padding(bottom = 48.dp),
                 ) {
                     item { Corpo() }
                 }
@@ -1168,7 +1168,7 @@ fun DetalheVod(
             ) {
                 item { CapaEInfo() }
                 item {
-                    Box(Modifier.padding(bottom = 24.dp)) { Corpo() }
+                    Box(Modifier.padding(bottom = 48.dp)) { Corpo() }
                 }
             }
         }
