@@ -1,0 +1,230 @@
+name: Night Air Release
+
+# Compila e publica o Night Air assinado com a chave fixa do projeto.
+#
+# Como disparar:
+#   - Criando uma tag vX.Y.Z igual a versao do app (versionName em
+#     app/build.gradle.kts, sem o sufixo -prototipo): compila, assina e
+#     publica a Release com os dois APKs (arm64 e armeabi-v7a).
+#   - Manualmente (Actions > Night Air Release > Run workflow): compila e
+#     assina do mesmo jeito, mas NAO publica Release; os APKs ficam como
+#     artefato da execucao, para conferir antes de criar a tag.
+#
+# Segredos necessarios (Settings > Secrets and variables > Actions):
+#   KEYSTORE_BASE64    - arquivo da chave fixa em base64
+#   KEYSTORE_PASSWORD  - senha do arquivo da chave
+#   KEY_ALIAS          - apelido da chave dentro do arquivo
+#   KEY_PASSWORD       - senha da chave
+# Sem qualquer um deles a execucao falha nomeando o segredo que falta:
+# nunca publica APK assinado com outra chave em silencio.
+#
+# Etapas de compilacao: clean -> testes + debug descartado -> release
+# assinado. Se o debug falhar, o release nem comeca.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # Repositorio SHA-256: o actions/checkout falha com "mismatched
+      # algorithms"; baixar o tarball pela API, como no Night TV.
+      - name: Baixar codigo (tarball, repo SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/tarball/${{ github.ref_name }}" \
+            -o /tmp/codigo.tar.gz
+          tar -xzf /tmp/codigo.tar.gz --strip-components=1
+          chmod +x gradlew
+
+      - name: Conferir versao (tag contra versionName)
+        id: ver
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' \
+            app/build.gradle.kts | head -1)
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Nao consegui ler o versionName de app/build.gradle.kts."
+            exit 1
+          fi
+          BASE="${VERSION_NAME%%-*}"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME#v}"
+            if [ "$TAG" != "$BASE" ]; then
+              echo "::error::A tag v$TAG nao bate com o versionName $VERSION_NAME do app. Ajuste a versao no app ou crie a tag v$BASE."
+              exit 1
+            fi
+            VERSAO="$TAG"
+          else
+            VERSAO="$BASE"
+            echo "Execucao manual: compilando a versao $VERSAO do app, sem publicar Release."
+          fi
+          echo "versao=$VERSAO" >> "$GITHUB_OUTPUT"
+
+      - name: Conferir segredos de assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          FALTAM=""
+          for NOME in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!NOME:-}" ]; then
+              FALTAM="$FALTAM $NOME"
+            fi
+          done
+          if [ -n "$FALTAM" ]; then
+            echo "::error::Falta(m) o(s) segredo(s):$FALTAM. Cadastre em Settings > Secrets and variables > Actions > New repository secret. Sem a chave fixa o APK nao instala por cima do anterior, entao nada foi compilado nem publicado."
+            exit 1
+          fi
+          echo "Os 4 segredos de assinatura estao cadastrados."
+
+      - name: Preparar JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Preparar Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # 'tools' saiu do repositorio do SDK; sem isto a etapa falha.
+          packages: "platform-tools"
+
+      # O gradle-wrapper.jar ainda nao esta no repositorio (a integracao
+      # nao sobe arquivo binario). Enquanto ele nao entrar, baixar o
+      # Gradle 9.8.2 oficial e gerar o wrapper aqui; com o jar no repo,
+      # esta etapa so confirma e usa o ./gradlew direto.
+      - name: Gerar o wrapper do Gradle se faltar o jar
+        run: |
+          set -euo pipefail
+          if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "gradle-wrapper.jar presente no repositorio."
+          else
+            echo "gradle-wrapper.jar ausente: baixando o Gradle 9.8.2 oficial para gerar o wrapper."
+            curl -fsSL -o /tmp/gradle-9.8.2-bin.zip \
+              https://services.gradle.org/distributions/gradle-9.8.2-bin.zip
+            unzip -q /tmp/gradle-9.8.2-bin.zip -d /tmp
+            /tmp/gradle-9.8.2/bin/gradle wrapper \
+              --gradle-version 9.8.2 --distribution-type bin
+          fi
+          ./gradlew --version
+
+      - name: Decodificar a chave de assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 -d \
+              > "$RUNNER_TEMP/night-air.keystore" 2>/dev/null; then
+            echo "::error::O segredo KEYSTORE_BASE64 nao decodificou como base64. Confira o valor cadastrado."
+            exit 1
+          fi
+          chmod 600 "$RUNNER_TEMP/night-air.keystore"
+          echo "Chave decodificada fora da pasta do codigo."
+
+      # Etapa 1: clean + testes + debug descartado (os dois flavors).
+      # O debug usa a mesma chave fixa via variaveis de ambiente, entao
+      # esta etapa tambem prova que a chave abre com as senhas cadastradas.
+      - name: Testes e debug descartado
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/night-air.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew clean \
+            :app:testArm64DebugUnitTest \
+            :app:assembleArm64Debug \
+            :app:assembleV7aDebug
+
+      # Etapa 2: release assinado, um APK por arquitetura.
+      - name: Compilar release assinado (arm64 e armeabi-v7a)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/night-air.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleArm64Release :app:assembleV7aRelease
+
+      - name: Nomear os APKs e conferir a assinatura
+        env:
+          VERSAO: ${{ steps.ver.outputs.versao }}
+        run: |
+          set -euo pipefail
+          ARM64=$(ls app/build/outputs/apk/arm64/release/*.apk)
+          V7A=$(ls app/build/outputs/apk/v7a/release/*.apk)
+          for APK in "$ARM64" "$V7A"; do
+            case "$APK" in
+              *unsigned*)
+                echo "::error::APK sem assinatura gerado ($APK). A chave fixa nao foi aplicada; nada sera publicado."
+                exit 1
+                ;;
+            esac
+          done
+          cp "$ARM64" "night-air-$VERSAO-arm64.apk"
+          cp "$V7A" "night-air-$VERSAO-armeabi-v7a.apk"
+          ls -la night-air-*.apk
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null \
+            | sort -V | tail -1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            D1=$("$APKSIGNER" verify --print-certs \
+              "night-air-$VERSAO-arm64.apk" \
+              | sed -n 's/.*SHA-256 digest: //p' | head -1)
+            D2=$("$APKSIGNER" verify --print-certs \
+              "night-air-$VERSAO-armeabi-v7a.apk" \
+              | sed -n 's/.*SHA-256 digest: //p' | head -1)
+            if [ -z "$D1" ] || [ "$D1" != "$D2" ]; then
+              echo "::error::Os dois APKs nao estao assinados com o mesmo certificado. Nada sera publicado."
+              exit 1
+            fi
+            echo "Assinatura conferida: os dois APKs tem o mesmo certificado."
+          else
+            echo "::warning::apksigner nao encontrado; assinatura nao conferida nesta etapa."
+          fi
+
+      - name: Publicar Release (somente em tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Night Air v${{ steps.ver.outputs.versao }}
+          fail_on_unmatched_files: true
+          files: |
+            night-air-${{ steps.ver.outputs.versao }}-arm64.apk
+            night-air-${{ steps.ver.outputs.versao }}-armeabi-v7a.apk
+          body: |
+            Night Air v${{ steps.ver.outputs.versao }}
+
+            - `night-air-${{ steps.ver.outputs.versao }}-arm64.apk` — celulares e TVs 64-bit
+            - `night-air-${{ steps.ver.outputs.versao }}-armeabi-v7a.apk` — aparelhos 32-bit (projetores e celulares antigos)
+
+            Instala por cima da versão anterior, mantendo listas e ajustes.
+
+      - name: Guardar APKs da execucao manual (sem publicar)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: night-air-${{ steps.ver.outputs.versao }}-manual
+          path: |
+            night-air-${{ steps.ver.outputs.versao }}-arm64.apk
+            night-air-${{ steps.ver.outputs.versao }}-armeabi-v7a.apk
+          if-no-files-found: error
