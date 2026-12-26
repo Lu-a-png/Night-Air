@@ -552,6 +552,29 @@ object Icones {
         else -> null
     }
 
+    /** Armazenamento: banco de dados (cilindro com duas divisões). */
+    val Armazenamento: ImageVector = linha("armazenamento") {
+        moveTo(5f, 5.5f)
+        arcTo(7f, 2.8f, 0f, false, true, 19f, 5.5f)
+        arcTo(7f, 2.8f, 0f, false, true, 5f, 5.5f)
+        moveTo(5f, 5.5f); lineTo(5f, 18.5f)
+        arcTo(7f, 2.8f, 0f, false, false, 19f, 18.5f)
+        lineTo(19f, 5.5f)
+        moveTo(5f, 12f)
+        arcTo(7f, 2.8f, 0f, false, false, 19f, 12f)
+    }
+
+    /** Seta de voltar das subpáginas (← da imagem dos Ajustes). */
+    val VoltarSeta: ImageVector = linha("voltar-seta") {
+        moveTo(20f, 12f); lineTo(5f, 12f)
+        moveTo(11f, 6f); lineTo(5f, 12f); lineTo(11f, 18f)
+    }
+
+    val Adicionar: ImageVector = linha("adicionar") {
+        moveTo(12f, 5f); lineTo(12f, 19f)
+        moveTo(5f, 12f); lineTo(19f, 12f)
+    }
+
     val JanelaFlutuante: ImageVector = linha("janela-flutuante") {
         moveTo(3.5f, 5.5f); lineTo(20.5f, 5.5f); lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
         moveTo(11f, 12f); lineTo(18f, 12f); lineTo(18f, 16.5f); lineTo(11f, 16.5f); close()

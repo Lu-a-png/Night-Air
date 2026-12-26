@@ -199,7 +199,28 @@ object CarregadorEpg {
     private const val MAX_CANAIS = 20_000
     private const val MAX_PROGRAMAS = 80_000
 
-    data class Resultado(val guia: GuiaEpg?, val aviso: String?)
+    /**
+     * Estado de UMA fonte de EPG para a tela Guia dos Ajustes:
+     * nome amigável (sem expor o endereço inteiro), contagens
+     * reais do que veio, quando foi baixado/cache e ok/falhou
+     * com motivo curto. Fonte que responde mas sem programa de
+     * hoje é falha honesta ("Sem programação de hoje"), não ativa.
+     */
+    data class EstadoFonteEpg(
+        val fonte: String,
+        val nome: String,
+        val ok: Boolean,
+        val canais: Int,
+        val programas: Int,
+        val quandoMs: Long?,
+        val erro: String?,
+    )
+
+    data class Resultado(
+        val guia: GuiaEpg?,
+        val aviso: String?,
+        val fontes: List<EstadoFonteEpg> = emptyList(),
+    )
 
     fun carregar(
         fontes: List<String>,
@@ -214,30 +235,75 @@ object CarregadorEpg {
         // Fontes em paralelo (até 4): em série eram 13 MB e o
         // "Baixando…" parecia EPG quebrado no aparelho.
         val parciais = arrayOfNulls<Parcial>(fontes.size)
+        val quandoFonte = arrayOfNulls<Long>(fontes.size)
+        val erroFonte = arrayOfNulls<String>(fontes.size)
         val executor = java.util.concurrent.Executors.newFixedThreadPool(
             minOf(4, fontes.size.coerceAtLeast(1)),
         )
         try {
             val tarefas = fontes.mapIndexed { indice, fonte ->
-                executor.submit<Parcial?> {
-                    runCatching {
-                        abrirFonte(fonte, pastaCache, agoraMs, forcar)
-                            .use { parseXmltv(it, agoraMs) }
-                    }.getOrNull()
+                executor.submit<Triple<Parcial?, Long?, String?>> {
+                    try {
+                        val aberta = abrirFonte(fonte, pastaCache, agoraMs, forcar)
+                        val parcial = aberta.fluxo.use { parseXmltv(it, agoraMs) }
+                        Triple(parcial, aberta.quandoMs, null)
+                    } catch (e: Exception) {
+                        Triple(null, null, motivoFalhaFonte(e))
+                    }
                 } to indice
             }
             for ((tarefa, indice) in tarefas) {
-                parciais[indice] = runCatching {
+                val resultado = runCatching {
                     tarefa.get(90, java.util.concurrent.TimeUnit.SECONDS)
                 }.getOrNull()
+                parciais[indice] = resultado?.first
+                quandoFonte[indice] = resultado?.second
+                erroFonte[indice] = resultado?.third
+                    ?: if (resultado == null) "Sem resposta" else null
             }
         } finally {
             executor.shutdownNow()
         }
-        for (parcial in parciais) {
-            if (parcial == null) {
+        // Estado por fonte (tela Guia dos Ajustes): contagem real
+        // do que cada uma entregou na janela de hoje.
+        val estadosFontes = fontes.mapIndexed { indice, fonte ->
+            val parcial = parciais[indice]
+            val programasFonte = parcial?.programas?.values?.sumOf { it.size } ?: 0
+            val canaisFonte = parcial?.programas?.size ?: 0
+            when {
+                parcial == null -> EstadoFonteEpg(
+                    fonte = fonte,
+                    nome = nomeAmigavelFonteEpg(fonte),
+                    ok = false,
+                    canais = 0,
+                    programas = 0,
+                    quandoMs = null,
+                    erro = erroFonte[indice] ?: "Sem resposta",
+                )
+                programasFonte == 0 -> EstadoFonteEpg(
+                    fonte = fonte,
+                    nome = nomeAmigavelFonteEpg(fonte),
+                    ok = false,
+                    canais = canaisFonte,
+                    programas = 0,
+                    quandoMs = quandoFonte[indice],
+                    erro = "Sem programação de hoje",
+                )
+                else -> EstadoFonteEpg(
+                    fonte = fonte,
+                    nome = nomeAmigavelFonteEpg(fonte),
+                    ok = true,
+                    canais = canaisFonte,
+                    programas = programasFonte,
+                    quandoMs = quandoFonte[indice],
+                    erro = null,
+                )
+            }
+        }
+        for ((indice, parcial) in parciais.withIndex()) {
+            if (parcial == null || !estadosFontes[indice].ok) {
                 falhas++
-                continue
+                if (parcial == null) continue
             }
             run {
                     val parcial = parcial
@@ -266,6 +332,7 @@ object CarregadorEpg {
                 null,
                 "Não consegui baixar a programação (EPG). " +
                     "Confira a internet e as fontes em Ajustes.",
+                estadosFontes,
             )
         }
         for (lista in programas.values) lista.sortBy { it.inicioMs }
@@ -286,11 +353,27 @@ object CarregadorEpg {
         }
         val guia = GuiaEpg(programas, indice, nomes.size, totalProgramas)
         val aviso = if (falhas > 0) {
-            "$falhas fonte(s) de EPG não responderam; o guia usa as demais."
+            "$falhas fonte(s) de EPG não trouxeram programação; " +
+                "o guia usa as demais."
         } else {
             null
         }
-        return Resultado(guia, aviso)
+        return Resultado(guia, aviso, estadosFontes)
+    }
+
+    /** Fluxo aberto de uma fonte + quando o conteúdo foi baixado. */
+    private class FonteAberta(val fluxo: InputStream, val quandoMs: Long?)
+
+    /** Motivo curto e honesto da falha, sem endereço nem token. */
+    private fun motivoFalhaFonte(erro: Exception): String = when (erro) {
+        is java.net.UnknownHostException -> "Sem resposta"
+        is java.net.SocketTimeoutException -> "Sem resposta (tempo esgotado)"
+        is java.net.ConnectException -> "Sem resposta"
+        else -> {
+            val mensagem = erro.message.orEmpty()
+            if (mensagem.startsWith("HTTP ")) mensagem
+            else "Não respondeu"
+        }
     }
 
     private fun abrirFonte(
@@ -298,7 +381,7 @@ object CarregadorEpg {
         pastaCache: File?,
         agoraMs: Long,
         forcar: Boolean = false,
-    ): InputStream {
+    ): FonteAberta {
         val arquivoCache = pastaCache?.let {
             File(it, "epg-" + fonte.hashCode().toUInt().toString(16) + ".xml")
         }
@@ -306,7 +389,10 @@ object CarregadorEpg {
             agoraMs - arquivoCache.lastModified() < VALIDADE_CACHE_MS &&
             arquivoCache.length() > 0
         ) {
-            return BufferedInputStream(arquivoCache.inputStream())
+            return FonteAberta(
+                BufferedInputStream(arquivoCache.inputStream()),
+                arquivoCache.lastModified().takeIf { it > 0 },
+            )
         }
         val conn = URL(fonte).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
@@ -320,7 +406,10 @@ object CarregadorEpg {
             if (arquivoCache != null && arquivoCache.isFile &&
                 arquivoCache.length() > 0
             ) {
-                return BufferedInputStream(arquivoCache.inputStream())
+                return FonteAberta(
+                    BufferedInputStream(arquivoCache.inputStream()),
+                    arquivoCache.lastModified().takeIf { it > 0 },
+                )
             }
             throw java.io.IOException("HTTP $codigo no EPG")
         }
@@ -333,12 +422,12 @@ object CarregadorEpg {
         } else {
             bruto
         }
-        if (arquivoCache == null) return fluxo
+        if (arquivoCache == null) return FonteAberta(fluxo, agoraMs)
         // Grava em temporário enquanto lê (tee com teto de 40 MB) e
         // só promove a cache no fechamento com conteúdo XML: cache
         // parcial/HTML não pode envenenar a Guia por 6 h.
         val temporario = File(arquivoCache.path + ".tmp")
-        return object : InputStream() {
+        val fluxoGravando = object : InputStream() {
             private val saida = runCatching {
                 arquivoCache.parentFile?.mkdirs()
                 temporario.outputStream().buffered()
@@ -381,6 +470,7 @@ object CarregadorEpg {
                 }
             }
         }
+        return FonteAberta(fluxoGravando, agoraMs)
     }
 
     private const val MAX_CACHE_BYTES = 40L * 1024 * 1024

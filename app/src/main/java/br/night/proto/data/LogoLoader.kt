@@ -46,6 +46,9 @@ object LogoLoader {
     fun tamanhoCacheDisco(): Long =
         pastaCache?.listFiles()?.sumOf { it.length() } ?: 0L
 
+    /** Aplica o teto atual agora (ao baixar o limite nos Ajustes). */
+    fun podarCache() = podarDisco()
+
     fun limparCache() {
         memoria.evictAll()
         pastaCache?.listFiles()?.forEach { it.delete() }

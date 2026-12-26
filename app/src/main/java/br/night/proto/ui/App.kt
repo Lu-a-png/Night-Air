@@ -235,7 +235,19 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
         var guiaEpg by remember { mutableStateOf<GuiaEpg?>(null) }
         var avisoEpg by remember { mutableStateOf<String?>(null) }
         var carregandoEpg by remember { mutableStateOf(false) }
-        var versaoEpg by remember { mutableIntStateOf(0) }
+        var fontesEpgEstado by remember {
+            mutableStateOf<List<CarregadorEpg.EstadoFonteEpg>>(emptyList())
+        }
+        // Gatilho explicito de carga do EPG: a subpagina Guia dos
+        // Ajustes pede o estado das fontes mesmo com a aba Guia
+        // desligada (sem isso ela mostraria fonte sem estado).
+        // forcar = ignora o cache de 6 h (tentar de novo/atualizar).
+        var gatilhoEpg by remember { mutableIntStateOf(0) }
+        var forcarProximoEpg by remember { mutableStateOf(false) }
+        fun pedirEpg(forcar: Boolean) {
+            if (forcar) forcarProximoEpg = true
+            gatilhoEpg++
+        }
 
         // EPG só baixa com a Guia ligada e canais importados; roda em
         // segundo plano junto das listas, sem travar a abertura, e o
@@ -244,18 +256,26 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             estado.ajustes.mostrarGuia,
             canais?.canais?.size,
             estado.ajustes.fontesEpg,
-            versaoEpg,
+            gatilhoEpg,
         ) {
-            if (!estado.ajustes.mostrarGuia || canais == null) {
+            // Automatico so com a Guia ligada e canais importados;
+            // pedido explicito (Ajustes > Guia, tentar de novo)
+            // carrega mesmo com a aba desligada/sem canais ainda.
+            val pedidoExplicito = gatilhoEpg > 0
+            if (!pedidoExplicito &&
+                (!estado.ajustes.mostrarGuia || canais == null)
+            ) {
                 return@LaunchedEffect
             }
+            val forcar = forcarProximoEpg
+            forcarProximoEpg = false
             carregandoEpg = true
             val resultado = withContext(Dispatchers.IO) {
                 runCatching {
                     CarregadorEpg.carregar(
                         fontesEpgDoAjuste(estado.ajustes.fontesEpg),
                         java.io.File(contexto.filesDir, "epg-cache"),
-                        forcar = versaoEpg > 0,
+                        forcar = forcar,
                     )
                 }.getOrNull()
             }
@@ -263,6 +283,9 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             if (resultado != null) {
                 guiaEpg = resultado.guia ?: guiaEpg
                 avisoEpg = resultado.aviso
+                if (resultado.fontes.isNotEmpty()) {
+                    fontesEpgEstado = resultado.fontes
+                }
             } else if (guiaEpg == null) {
                 avisoEpg = "Não consegui baixar a programação (EPG)."
             }
@@ -702,7 +725,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                     guia = guiaEpg,
                     carregandoEpg = carregandoEpg,
                     avisoEpg = avisoEpg,
-                    aoAtualizarEpg = { versaoEpg++ },
+                    aoAtualizarEpg = { pedirEpg(forcar = true) },
                     aoTocarCanal = { canal ->
                         tocarCanal(
                             canal,
@@ -739,6 +762,17 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                 )
                 else -> TelaAjustes(
                     estado = estado,
+                    progressoLista = progressoLista.value,
+                    erroLista = erroLista.value,
+                    fontesEpgEstado = fontesEpgEstado,
+                    avisoEpg = avisoEpg,
+                    carregandoEpg = carregandoEpg,
+                    aoImportarLista = { importarLista(it) },
+                    aoVerConteudo = { lista ->
+                        aba = 0
+                        secao = if (lista.tipo == "vod") 1 else 0
+                    },
+                    aoPedirEpg = { forcar -> pedirEpg(forcar) },
                     aoMudar = { refrescar() },
                 )
             }
@@ -2157,7 +2191,7 @@ private fun tempoRelativo(quando: Long): String {
 }
 
 @Composable
-private fun TelaListas(
+internal fun TelaListas(
     estado: Estado,
     progresso: Map<String, String>,
     erros: Map<String, String>,
@@ -2427,517 +2461,7 @@ private fun TelaListas(
 }
 
 @Composable
-private fun TelaAjustes(estado: Estado, aoMudar: () -> Unit) {
-    var confirmarLimparCache by remember { mutableStateOf(false) }
-    var confirmarLimparHistorico by remember { mutableStateOf(false) }
-    val tecladoAbertoAjustes = lembrarTecladoAberto()
-    val controladorTecladoAjustes = LocalSoftwareKeyboardController.current
-    val gerenciadorFocoAjustes = LocalFocusManager.current
-    EsconderTecladoAoSair()
-    // Voltar em camadas: teclado (campo EPG) -> confirmação -> tela.
-    BackHandler(
-        enabled = tecladoAbertoAjustes ||
-            confirmarLimparCache || confirmarLimparHistorico,
-    ) {
-        when (acaoVoltar(
-            tecladoAbertoAjustes,
-            confirmarLimparCache || confirmarLimparHistorico,
-        )) {
-            AcaoVoltar.FECHAR_TECLADO -> {
-                controladorTecladoAjustes?.hide()
-                gerenciadorFocoAjustes.clearFocus(force = true)
-            }
-            AcaoVoltar.FECHAR_PAINEL -> {
-                confirmarLimparCache = false
-                confirmarLimparHistorico = false
-            }
-            AcaoVoltar.VOLTAR_TELA -> Unit
-        }
-    }
-    var aviso by remember { mutableStateOf<String?>(null) }
-    val ajustes = estado.ajustes
-    val contexto = LocalContext.current
-    val pipSuportado = android.os.Build.VERSION.SDK_INT >= 26 &&
-        contexto.packageManager.hasSystemFeature(
-            android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE,
-        )
-
-    fun salvar() {
-        estado.salvar()
-        aoMudar()
-    }
-
-    @Composable
-    fun TituloSecao(texto: String) {
-        Text(
-            texto,
-            color = NightCores.Destaque,
-            fontWeight = FontWeight.Bold,
-            fontSize = 15.sp,
-            modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
-        )
-    }
-
-    @Composable
-    fun Cartao(conteudo: @Composable () -> Unit) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(NightCores.Painel, FormaCard),
-        ) { conteudo() }
-    }
-
-    @Composable
-    fun LinhaInterruptor(
-        icone: androidx.compose.ui.graphics.vector.ImageVector,
-        rotulo: String,
-        ligado: Boolean,
-        subtitulo: String? = null,
-        habilitado: Boolean = true,
-        focoInicial: Boolean = false,
-        aoMudarValor: (Boolean) -> Unit,
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .focoDpad()
-                .solicitarFocoSe(focoInicial && habilitado)
-                .clickable(enabled = habilitado) { aoMudarValor(!ligado) }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(
-                icone, contentDescription = null,
-                tint = if (habilitado) NightCores.Destaque
-                else NightCores.TextoSecundario,
-                modifier = Modifier.size(24.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(
-                    rotulo,
-                    color = if (habilitado) NightCores.Texto
-                    else NightCores.TextoSecundario,
-                    fontSize = 16.sp,
-                )
-                if (subtitulo != null) {
-                    Text(
-                        subtitulo,
-                        color = NightCores.TextoSecundario,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                    )
-                }
-            }
-            Switch(
-                // A linha inteira é o alvo do D-pad; o Switch é só
-                // desenho/toque, sem parada de foco própria.
-                modifier = Modifier.focusProperties { canFocus = false },
-                checked = ligado,
-                onCheckedChange = if (habilitado) aoMudarValor else null,
-                enabled = habilitado,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = NightCores.Destaque,
-                    checkedThumbColor = NightCores.SobreDestaque,
-                    uncheckedTrackColor = NightCores.SwitchOff,
-                    uncheckedThumbColor = NightCores.Texto,
-                ),
-            )
-        }
-    }
-
-    /** Linha de escolha: tocar alterna para a próxima opção da lista. */
-    @Composable
-    fun LinhaEscolha(
-        icone: androidx.compose.ui.graphics.vector.ImageVector,
-        rotulo: String,
-        valor: String,
-        subtitulo: String? = null,
-        focoInicial: Boolean = false,
-        aoAlternar: () -> Unit,
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .focoDpad()
-                .solicitarFocoSe(focoInicial)
-                .clickable { aoAlternar() }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(icone, contentDescription = null, tint = NightCores.Destaque,
-                modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f)) {
-                Text(rotulo, color = NightCores.Texto, fontSize = 16.sp)
-                if (subtitulo != null) {
-                    Text(
-                        subtitulo,
-                        color = NightCores.TextoSecundario,
-                        fontSize = 13.sp,
-                        lineHeight = 17.sp,
-                    )
-                }
-            }
-            Text(
-                valor,
-                color = NightCores.Destaque,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Icon(Icones.AvancarUm, contentDescription = null,
-                tint = NightCores.TextoSecundario,
-                modifier = Modifier.size(18.dp))
-        }
-    }
-
-    fun proxima(atual: String, opcoes: List<String>): String =
-        opcoes[(opcoes.indexOf(atual) + 1).mod(opcoes.size)]
-
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 28.dp),
-    ) {
-        item {
-            TituloTela("Configurações")
-            TextoSecundario("Toque numa opção para trocar o valor.")
-        }
-
-        item { TituloSecao("Reprodução") }
-        item {
-            Cartao {
-                LinhaEscolha(
-                    Icones.Play, "Motor preferido", ajustes.motorPreferido,
-                    subtitulo = "Automático abre no Media3 e cai para o mpv se falhar",
-                    focoInicial = true,
-                ) {
-                    ajustes.motorPreferido = proxima(
-                        ajustes.motorPreferido, listOf("Automático", "Media3", "mpv"),
-                    )
-                    salvar()
-                }
-                Divisor()
-                LinhaEscolha(
-                    Icones.Tv, "Qualidade máxima", ajustes.qualidadeMaxima,
-                    subtitulo = "Teto da resolução do vídeo (Automática: até 1080p)",
-                ) {
-                    ajustes.qualidadeMaxima = proxima(
-                        ajustes.qualidadeMaxima,
-                        listOf("Automática", "1080p", "720p", "480p"),
-                    )
-                    salvar()
-                }
-                Divisor()
-                LinhaEscolha(
-                    Icones.Fonte, "Áudio padrão", ajustes.audioPadrao,
-                    subtitulo = "Aba que abre primeiro no detalhe do filme ou série",
-                ) {
-                    ajustes.audioPadrao = proxima(
-                        ajustes.audioPadrao, listOf("Dublado", "Legendado", "Outras"),
-                    )
-                    salvar()
-                }
-                Divisor()
-                LinhaEscolha(
-                    Icones.Proporcao, "Proporção do vídeo", ajustes.proporcao,
-                ) {
-                    ajustes.proporcao = proxima(
-                        ajustes.proporcao, listOf("Automática", "Preencher", "Esticar"),
-                    )
-                    salvar()
-                }
-                Divisor()
-                LinhaInterruptor(
-                    Icones.Atualizar, "Trocar para reserva automaticamente",
-                    ajustes.trocaAutomatica,
-                    subtitulo = "Se uma fonte falhar, tenta as outras do mesmo áudio em ciclo",
-                ) {
-                    ajustes.trocaAutomatica = it
-                    salvar()
-                }
-                Divisor()
-                LinhaInterruptor(
-                    Icones.Detalhes, "Mostrar fonte no player",
-                    ajustes.mostrarIndicadorFonte,
-                    subtitulo = "Faixa com fonte, áudio e motor durante a reprodução",
-                ) {
-                    ajustes.mostrarIndicadorFonte = it
-                    salvar()
-                }
-                Divisor()
-                LinhaInterruptor(
-                    Icones.JanelaFlutuante, "Janela flutuante ao sair",
-                    ajustes.janelaFlutuante && pipSuportado,
-                    subtitulo = if (pipSuportado) {
-                        "Continua tocando numa janelinha ao voltar para a tela inicial"
-                    } else {
-                        "Este aparelho não tem janela flutuante (exige Android 8+)"
-                    },
-                    habilitado = pipSuportado,
-                ) {
-                    ajustes.janelaFlutuante = it
-                    salvar()
-                }
-            }
-        }
-
-        item { TituloSecao("Listas e catálogo") }
-        item {
-            Cartao {
-                LinhaInterruptor(
-                    Icones.Atualizar, "Atualizar listas ao abrir",
-                    ajustes.atualizarAoAbrir,
-                    subtitulo = "Reimporta as listas vencidas quando o app abre",
-                ) {
-                    ajustes.atualizarAoAbrir = it
-                    salvar()
-                }
-                Divisor()
-                LinhaEscolha(
-                    Icones.Relogio, "Intervalo mínimo de atualização",
-                    "${ajustes.intervaloAtualizacaoHoras} horas",
-                    subtitulo = "Tempo mínimo entre atualizações automáticas",
-                ) {
-                    ajustes.intervaloAtualizacaoHoras = when (
-                        ajustes.intervaloAtualizacaoHoras
-                    ) {
-                        6 -> 12
-                        12 -> 24
-                        else -> 6
-                    }
-                    salvar()
-                }
-                Divisor()
-                LinhaEscolha(
-                    Icones.Listas, "Ordenação", ajustes.ordenacao,
-                    subtitulo = "Ordem dos canais, filmes e séries nas listas",
-                ) {
-                    ajustes.ordenacao = proxima(ajustes.ordenacao, listOf("Nome", "Categoria"))
-                    salvar()
-                }
-                Divisor()
-                LinhaInterruptor(
-                    Icones.Lixeira, "Confirmar antes de remover lista",
-                    ajustes.confirmarRemoverLista,
-                ) {
-                    ajustes.confirmarRemoverLista = it
-                    salvar()
-                }
-                Divisor()
-                LinhaInterruptor(
-                    Icones.Relogio, "Retomar último canal ao abrir",
-                    ajustes.retomarUltimo,
-                ) {
-                    ajustes.retomarUltimo = it
-                    salvar()
-                }
-            }
-        }
-
-        item { TituloSecao("Aparência") }
-        item {
-            Cartao {
-                LinhaInterruptor(
-                    Icones.Guia, "Mostrar guia de programação",
-                    ajustes.mostrarGuia,
-                    subtitulo = "Mostra ou esconde a aba Guia (nasce desligado)",
-                ) {
-                    ajustes.mostrarGuia = it
-                    salvar()
-                }
-                Divisor()
-                Column(
-                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Fontes de programação (EPG)",
-                        color = NightCores.Texto,
-                        fontSize = 16.sp,
-                    )
-                    TextoSecundario(
-                        "Uma fonte XMLTV por linha. O padrão já traz as " +
-                            "fontes das suas listas.",
-                    )
-                    var fontesTexto by remember(ajustes.fontesEpg) {
-                        mutableStateOf(ajustes.fontesEpg)
-                    }
-                    OutlinedTextField(
-                        value = fontesTexto,
-                        onValueChange = { fontesTexto = it },
-                        label = { Text("Fontes de EPG") },
-                        minLines = 3,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth()
-                            .esconderTecladoAoPerderFoco(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BotaoPrimario("Salvar fontes", Modifier.weight(1f)) {
-                            ajustes.fontesEpg = fontesTexto.trim()
-                            salvar()
-                            aviso = "Fontes de EPG salvas."
-                            aoMudar()
-                        }
-                        BotaoSecundario("Padrão", Modifier.weight(1f)) {
-                            fontesTexto =
-                                br.night.proto.data.FONTES_EPG_PADRAO
-                                    .joinToString("\n")
-                        }
-                    }
-                }
-            }
-        }
-
-        item { TituloSecao("Armazenamento") }
-        item {
-            Cartao {
-                LinhaEscolha(
-                    Icones.Filme, "Cache de capas e logos",
-                    "${ajustes.cacheCapasMb} MB",
-                    subtitulo = "Espaço máximo das capas guardadas no aparelho",
-                ) {
-                    ajustes.cacheCapasMb = when (ajustes.cacheCapasMb) {
-                        16 -> 32
-                        32 -> 64
-                        64 -> 128
-                        else -> 16
-                    }
-                    LogoLoader.tetoDiscoBytes =
-                        ajustes.cacheCapasMb.toLong() * 1024 * 1024
-                    salvar()
-                }
-                Divisor()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 68.dp)
-                        .focoDpad()
-                        .clickable { confirmarLimparCache = true }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Icon(Icones.Lixeira, contentDescription = null,
-                        tint = NightCores.Destaque, modifier = Modifier.size(24.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Limpar cache de capas", color = NightCores.Texto, fontSize = 16.sp)
-                        Text(
-                            "Apaga capas e logos guardados; eles baixam de novo ao usar",
-                            color = NightCores.TextoSecundario, fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                        )
-                    }
-                }
-                Divisor()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 68.dp)
-                        .focoDpad()
-                        .clickable { confirmarLimparHistorico = true }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Icon(Icones.Relogio, contentDescription = null,
-                        tint = NightCores.Destaque, modifier = Modifier.size(24.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Limpar histórico", color = NightCores.Texto, fontSize = 16.sp)
-                        Text(
-                            "Apaga recentes e buscas; favoritos e listas continuam",
-                            color = NightCores.TextoSecundario, fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (confirmarLimparCache) {
-            item {
-                Column(
-                    Modifier.padding(top = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TextoSecundario("Limpar as capas e logos em cache?")
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BotaoPrimario("Limpar cache", Modifier.weight(1f), icone = Icones.Lixeira) {
-                            LogoLoader.limparCache()
-                            confirmarLimparCache = false
-                            aviso = "Cache de capas limpo."
-                            aoMudar()
-                        }
-                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
-                            confirmarLimparCache = false
-                        }
-                    }
-                }
-            }
-        }
-        if (confirmarLimparHistorico) {
-            item {
-                Column(
-                    Modifier.padding(top = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TextoSecundario(
-                        "Limpar recentes e buscas? Favoritos e listas continuam.",
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BotaoPrimario("Limpar histórico", Modifier.weight(1f), icone = Icones.Lixeira) {
-                            estado.recentes.clear()
-                            estado.buscasRecentes.clear()
-                            estado.salvar()
-                            confirmarLimparHistorico = false
-                            aviso = "Histórico limpo."
-                            aoMudar()
-                        }
-                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
-                            confirmarLimparHistorico = false
-                        }
-                    }
-                }
-            }
-        }
-        aviso?.let { texto ->
-            item {
-                TextoSecundario(texto, Modifier.padding(top = 12.dp))
-            }
-        }
-        item {
-            val contextoAjustes = LocalContext.current
-            var ultimoErro by remember { mutableStateOf(RegistroErro.ler(contextoAjustes)) }
-            Column(
-                Modifier.padding(top = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextoSecundario(
-                    "Night Air · versão 0.2.12-prototipo · Media3 principal, mpv de reserva",
-                )
-                if (ultimoErro != null) {
-                    Text(
-                        "Último erro registrado",
-                        color = NightCores.Texto,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    TextoSecundario(ultimoErro.orEmpty())
-                    BotaoSecundario("Limpar registro de erro") {
-                        RegistroErro.limpar(contextoAjustes)
-                        ultimoErro = null
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Divisor() {
+internal fun Divisor() {
     Box(
         Modifier
             .fillMaxWidth()
