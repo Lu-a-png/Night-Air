@@ -62,9 +62,17 @@ Kotlin 2.4.20 e Android Gradle Plugin 9.4.0.
   mais antigos o app usa somente o motor principal e avisa na tela.
 - Um APK por arquitetura, para ninguém carregar a biblioteca do outro.
 
-> O `gradle-wrapper.jar` não está no repositório. Se o `./gradlew` não
-> rodar, gere o wrapper com um Gradle instalado (`gradle wrapper`) ou
+> O `gradle-wrapper.jar` ainda não está no repositório: o workflow de
+> release (`.github/workflows/release.yml`) baixa o Gradle 9.8.2 oficial
+> e gera o wrapper antes de compilar. Para compilar na sua máquina sem
+> o jar, gere o wrapper com um Gradle instalado (`gradle wrapper`) ou
 > abra o projeto no Android Studio.
+>
+> Releases são publicadas pelo GitHub Actions ao criar uma tag `vX.Y.Z`
+> igual à versão do app, com um APK por arquitetura
+> (`night-air-X.Y.Z-arm64.apk` e `night-air-X.Y.Z-armeabi-v7a.apk`),
+> assinados com a chave fixa do projeto para instalar por cima da
+> versão anterior.
 
 ## Estrutura
 

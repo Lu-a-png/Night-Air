@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "br.night.proto"
-        // Android 7 (celular velho do o usuário) é o piso. O libmpv declara
+        // Android 7 (celular antigo) é o piso. O libmpv declara
         // minSdk 26 no manifesto dele: o overrideLibrary no manifesto do app
         // deixa instalar no 24/25, e o código só chama o mpv em API >= 26.
         minSdk = 24
@@ -34,13 +34,43 @@ android {
         }
     }
 
-    // Chave de teste FIXA do protótipo: sem isso cada compilação gerava uma
-    // chave debug nova e o APK não instalava por cima do anterior.
-    // Chave de teste local opcional (fora do repositório): se o arquivo
-    // existir, usa; senão o Gradle gera a chave debug padrão.
+    // Assinatura com chave FIXA: sem isso cada compilação gerava uma chave
+    // nova e o APK não instalava por cima do anterior.
+    //
+    // - Release no GitHub Actions: a chave vem dos segredos do repositório
+    //   (KEYSTORE_BASE64 decodificado para um arquivo temporário fora do
+    //   código) e chega por variáveis de ambiente — KEYSTORE_PATH,
+    //   KEYSTORE_PASSWORD, KEY_ALIAS e KEY_PASSWORD. Nenhum valor fica no
+    //   repositório.
+    // - Debug local: se existir signing/debug.keystore (fora do
+    //   repositório), usa essa chave fixa; senão o Gradle gera a chave
+    //   debug padrão da máquina.
+    // - Sem variáveis de ambiente, o release sai sem assinatura de
+    //   propósito: nunca assinar com uma chave qualquer em silêncio.
+    val chaveAmbiente = System.getenv("KEYSTORE_PATH")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { file(it) }
     val chaveLocal = file("../signing/debug.keystore")
-    if (chaveLocal.exists()) {
-        signingConfigs {
+    signingConfigs {
+        if (chaveAmbiente != null) {
+            create("release") {
+                storeFile = chaveAmbiente
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+        // O debug usa a MESMA chave fixa: no Actions, a do ambiente; na
+        // máquina local, a de signing/. Assim o APK de teste também
+        // instala por cima e a etapa debug prova que a chave abre.
+        if (chaveAmbiente != null) {
+            getByName("debug") {
+                storeFile = chaveAmbiente
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        } else if (chaveLocal.exists()) {
             getByName("debug") {
                 storeFile = chaveLocal
                 storePassword = "android"
@@ -53,6 +83,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (chaveAmbiente != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
