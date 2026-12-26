@@ -524,7 +524,11 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
 
         val pedidoAtual = pedido
         if (pedidoAtual != null) {
-            BackHandler { sairPlayer() }
+            // Sem BackHandler aqui: o voltar do player é um só,
+            // registrado dentro do PlayerScreen em camadas
+            // (teclado -> painel -> controles -> sair). Dois
+            // handlers disputando faziam o voltar parecer morto
+            // (v0.2.23, relato dele).
             androidx.compose.runtime.key(pedidoAtual.item.chave + pedidoAtual.titulo) {
                 PlayerScreen(
                     pedido = pedidoAtual,
@@ -883,7 +887,8 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
 
         // Voltar previsível nas abas: de qualquer aba volta para o
         // Início; no Início, o voltar do sistema sai do app.
-        BackHandler(enabled = aba != 0) { aba = 0 }
+        // Teclado aberto fecha primeiro; só depois volta pra aba.
+        BackHandler(enabled = aba != 0 && !tecladoAberto) { aba = 0 }
 
         if (paisagem) {
             Row(Modifier.fillMaxSize().background(NightCores.Fundo)) {
@@ -1232,7 +1237,7 @@ private fun TelaInicio(
     }
 
     if (paisagem) {
-        // Modelo C (escolhido por usuário em 2026-12-24): menu
+        // Modelo C (escolhido pelo usuário em 2026-12-24): menu
         // lateral + coluna de categorias + grade ocupando o resto.
         // Vale para celular deitado, TV e projetor — sem o corte
         // de altura que jogava o celular deitado na faixa apertada.

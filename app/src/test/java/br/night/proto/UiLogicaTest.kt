@@ -8,6 +8,8 @@ import br.night.proto.data.alvoBuscaMs
 import br.night.proto.data.alturaVideoEmPeDp
 import br.night.proto.data.linhasSegmentado
 import br.night.proto.data.reservaLateralDp
+import br.night.proto.data.alturaMaxFolhaDp
+import br.night.proto.data.larguraNomeCanalCompactoDp
 import br.night.proto.data.fracaoProgresso
 import br.night.proto.data.playerDeitado
 import br.night.proto.data.tamanhoVideoDp
@@ -85,12 +87,36 @@ class UiLogicaTest {
 
     @Test
     fun lateralReservaEspacoProConteudoNaoPassarPorBaixo() {
-        // Coluna visível: conteúdo de baixo encolhe 88 dp.
-        assertEquals(88f, reservaLateralDp("Lateral", true, false), 0.01f)
+        // Coluna visível: conteúdo de baixo encolhe 74 dp.
+        assertEquals(74f, reservaLateralDp("Lateral", true, false), 0.01f)
         // Sem coluna (outro estilo, controles escondidos, PiP): zero.
         assertEquals(0f, reservaLateralDp("Imersivo", true, false), 0.01f)
         assertEquals(0f, reservaLateralDp("Lateral", false, false), 0.01f)
         assertEquals(0f, reservaLateralDp("Lateral", true, true), 0.01f)
+    }
+
+    @Test
+    fun folhaAbracaConteudoSemVaoMorto() {
+        // Celular dele em pé (~873 dp): teto 85% — folha não
+        // ocupa a tela toda; deitado (~393) e projetor (~360):
+        // teto 92% e o conteúdo rola dentro.
+        assertEquals(873f * 0.85f, alturaMaxFolhaDp(false, 873f), 0.01f)
+        assertEquals(393f * 0.92f, alturaMaxFolhaDp(true, 393f), 0.01f)
+        assertEquals(360f * 0.92f, alturaMaxFolhaDp(true, 360f), 0.01f)
+    }
+
+    @Test
+    fun nomeCanalCompactoCabeNoCelularDele() {
+        // Redmi Note 11E Pro em pé: ~393 dp de largura. Com a
+        // coluna Lateral reservada, sobram ~140 dp pro nome —
+        // em 2 linhas de 15 sp cabe "24H Dois Homens e Meio".
+        assertEquals(
+            140f,
+            larguraNomeCanalCompactoDp(393f, reservaLateralDp("Lateral", true, false)),
+            0.01f,
+        )
+        // Sem coluna, sobra ainda mais.
+        assertEquals(214f, larguraNomeCanalCompactoDp(393f, 0f), 0.01f)
     }
 
     @Test
@@ -189,6 +215,14 @@ class UiLogicaTest {
         assertEquals(
             AcaoVoltarPlayer.SAIR,
             acaoVoltarPlayer(painelAberto = false, controlesVisiveis = false),
+        )
+        // Teclado aberto fecha antes de tudo, mesmo com painel.
+        assertEquals(
+            AcaoVoltarPlayer.FECHAR_TECLADO,
+            acaoVoltarPlayer(
+                painelAberto = true, controlesVisiveis = true,
+                tecladoAberto = true,
+            ),
         )
         // Em pé voltar sai direto, sem esconder controle antes.
         assertEquals(

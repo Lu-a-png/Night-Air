@@ -5,6 +5,7 @@ A versão mais recente fica no topo.
 
 | Versão | Destaque |
 | --- | --- |
+| [0.2.23](changelog/0.2.23.md) | Voltar em camadas, folha de fontes abraçando o conteúdo e deitado sem colisão |
 | [0.2.22](changelog/0.2.22.md) | Layouts do player e dos Ajustes corrigidos: nada sobreposto nem cortado |
 | [0.2.21](changelog/0.2.21.md) | Quatro estilos de player, aba lateral de fontes, pause transitório |
 | [0.2.20](changelog/0.2.20.md) | Rolagem do player em pé corrigida e rótulos sem corte |

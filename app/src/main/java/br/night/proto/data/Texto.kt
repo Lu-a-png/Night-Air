@@ -108,10 +108,37 @@ fun reservaLateralDp(
     controlesVisiveis: Boolean,
     emPip: Boolean,
 ): Float = if (estiloPlayer == "Lateral" && controlesVisiveis && !emPip) {
-    88f
+    // Coluna de 56 dp + respiro interno 8 + margem da borda 8
+    // + folga 2 (v0.2.23: coluna mais estreita devolve largura
+    // aos cartões — nome de canal truncava demais no celular).
+    74f
 } else {
     0f
 }
+
+/**
+ * Teto de altura da folha de fontes/áudio/info (v0.2.23): folha
+ * inferior que abraça o conteúdo, nunca a tela toda com um vão
+ * morto embaixo (print: gaveta ocupava a altura inteira e o
+ * conteúdo acabava no meio). Em pé sobra o vídeo aparecendo;
+ * deitado (altura curta: celular ~393 dp, projetor ~360 dp) o
+ * teto é maior e o conteúdo rola dentro da folha.
+ */
+fun alturaMaxFolhaDp(deitado: Boolean, alturaTelaDp: Float): Float =
+    alturaTelaDp * if (deitado) 0.92f else 0.85f
+
+/**
+ * Largura útil do nome no cartão compacto de canal (v0.2.23),
+ * nas medidas do celular dele (Redmi Note 11E Pro, 1080x2400,
+ * ~393 dp de largura em pé): tela menos margens, reserva da
+ * coluna Lateral, respiro do cartão, logo compacta e o rótulo
+ * da fonte. Serve de conta de conferência: com nome em até
+ * 2 linhas, "24H Dois Homens e Meio" cabe sem reticências.
+ */
+fun larguraNomeCanalCompactoDp(
+    larguraTelaDp: Float,
+    reservaLateral: Float,
+): Float = larguraTelaDp - 32f - reservaLateral - 20f - 44f - 8f - 8f - 67f
 
 /**
  * Linhas do segmentado de Ajustes (v0.2.22): até 3 opções cabem

@@ -48,6 +48,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.zIndex
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -129,6 +132,7 @@ import br.night.proto.data.categoriasDeCanais
 import br.night.proto.data.filtrarCanaisPainel
 import br.night.proto.data.alturaVideoEmPeDp
 import br.night.proto.data.reservaLateralDp
+import br.night.proto.data.alturaMaxFolhaDp
 import br.night.proto.data.fracaoProgresso
 import br.night.proto.data.playerDeitado
 import br.night.proto.data.tetoAlturaVideo
@@ -857,8 +861,13 @@ fun PlayerScreen(
         ) {
             delay(4_000)
             controlesVisiveis = false
+            transporteVisivel = false
         }
     }
+    // Transporte tem timer próprio, mas NÃO derruba os controles:
+    // antes ele escondia os controles deitado mesmo com foco do
+    // controle remoto neles e com o outro timer bloqueado
+    // (v0.2.23). Quem esconde controle é só o efeito acima.
     LaunchedEffect(transporteVisivel, pausado, painel, ultimoToque) {
         if (transportePodeSumirSozinho(
                 transporteVisivel, pausado, painel != null,
@@ -866,7 +875,6 @@ fun PlayerScreen(
         ) {
             delay(4_000)
             transporteVisivel = false
-            if (deitadoAgora) controlesVisiveis = false
         }
     }
     // Modo imersivo (v0.2.8): deitado/tela cheia as barras do
@@ -944,7 +952,12 @@ fun PlayerScreen(
             AcaoVoltarPlayer.FECHAR_PAINEL -> {
                 controladorTecladoPlayer?.hide()
                 painel = null
-                mostrarControles(focarPausa = true)
+                // Fecha só o painel: não ressuscita controles que
+                // estavam escondidos nem pede foco no celular —
+                // era um voltar a mais até sair (v0.2.23). O toque
+                // renova o timer de esconder sozinho.
+                ultimoToque++
+                if (ehTv) mostrarControles(focarPausa = true)
             }
             AcaoVoltarPlayer.ESCONDER_CONTROLES -> esconderControles()
             AcaoVoltarPlayer.SAIR -> aoVoltar()
@@ -1048,6 +1061,10 @@ fun PlayerScreen(
         // janela já nasce abaixo das barras — reservar de novo
         // dobraria o afastamento.
         val reservarBarras = deitado || Build.VERSION.SDK_INT >= 35
+        // Margem segura de TV/projetor (overscan/keystone corta a
+        // borda): no projetor os controles afastam 20 dp da borda;
+        // no celular, zero — a tela é a tela.
+        val margemTv = if (ehTv) 20.dp else 0.dp
         val alturaVideo = alturaVideoEmPeDp(
             maxWidth.value, maxHeight.value,
         ).dp
@@ -1232,7 +1249,21 @@ fun PlayerScreen(
                     Column(
                         Modifier.align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(
+                                start = 16.dp + margemTv,
+                                end = 16.dp + margemTv + reservaLateralDp(
+                                    estiloPlayer, controlesVisiveis, emPip,
+                                ).dp,
+                                top = 6.dp,
+                                // Deitado com controles, a barra
+                                // inferior cobre a base do vídeo:
+                                // progresso sobe pra cima dela.
+                                bottom = if (deitado && controlesVisiveis) {
+                                    104.dp
+                                } else {
+                                    6.dp
+                                },
+                            ),
                     ) {
                         Slider(
                             value = fracaoProgresso(
@@ -1336,9 +1367,19 @@ fun PlayerScreen(
         if (!emPip && controlesVisiveis && deitado) Row(
             Modifier
                 .align(Alignment.TopCenter)
+                .zIndex(2f)
                 .onFocusChanged { focoTopo = it.hasFocus }
                 .fillMaxWidth()
-                .background(NightCores.Fundo.copy(alpha = 0.82f))
+                // Gradiente limpo, sem borda dura no meio do vídeo.
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            NightCores.Fundo.copy(alpha = 0.94f),
+                            NightCores.Fundo.copy(alpha = 0.55f),
+                            NightCores.Fundo.copy(alpha = 0f),
+                        ),
+                    ),
+                )
                 // Toque na faixa não cai pra camada do vídeo
                 // (não esconde os controles nem pausa sem querer).
                 .pointerInput(Unit) { detectTapGestures { } }
@@ -1349,7 +1390,20 @@ fun PlayerScreen(
                             .union(InsetsCompose.displayCutout),
                     ) else Modifier,
                 )
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(
+                    start = 16.dp + margemTv,
+                    // Termina antes da coluna Lateral: o rótulo da
+                    // fonte não fica escondido atrás dela (print).
+                    end = 16.dp + margemTv + if (painel != "fonte") {
+                        reservaLateralDp(
+                            estiloPlayer, controlesVisiveis, emPip,
+                        ).dp
+                    } else {
+                        0.dp
+                    },
+                    top = 8.dp + margemTv,
+                    bottom = 14.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1395,6 +1449,7 @@ fun PlayerScreen(
         if (!emPip && controlesVisiveis && !deitado) Box(
             Modifier
                 .align(Alignment.TopStart)
+                .zIndex(2f)
                 .then(
                     if (reservarBarras) Modifier.windowInsetsPadding(
                         InsetsCompose.statusBarsIgnoringVisibility
@@ -1422,7 +1477,33 @@ fun PlayerScreen(
                 .then(
                     if (deitado) {
                         Modifier
-                            .background(NightCores.Fundo.copy(alpha = 0.85f))
+                            .then(
+                                if (painel != null) {
+                                    // Painel aberto deitado: folha
+                                    // opaca — vídeo não vaza por
+                                    // trás dos botões (print).
+                                    Modifier.background(
+                                        NightCores.Fundo,
+                                        RoundedCornerShape(
+                                            topStart = 20.dp,
+                                            topEnd = 20.dp,
+                                        ),
+                                    )
+                                } else {
+                                    Modifier.background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                NightCores.Fundo
+                                                    .copy(alpha = 0f),
+                                                NightCores.Fundo
+                                                    .copy(alpha = 0.72f),
+                                                NightCores.Fundo
+                                                    .copy(alpha = 0.96f),
+                                            ),
+                                        ),
+                                    )
+                                },
+                            )
                             .pointerInput(Unit) {
                                 detectTapGestures { }
                             }
@@ -1458,12 +1539,12 @@ fun PlayerScreen(
                 // da coluna de ferramentas — nada passa por baixo
                 // dela (v0.2.22, print cortando "Trocar fonte").
                 .padding(
-                    start = 16.dp,
-                    end = 16.dp + reservaLateralDp(
+                    start = 16.dp + margemTv,
+                    end = 16.dp + margemTv + reservaLateralDp(
                         estiloPlayer, controlesVisiveis, emPip,
                     ).dp,
-                    top = 10.dp,
-                    bottom = 28.dp,
+                    top = if (deitado && painel != null) 16.dp else 10.dp,
+                    bottom = 28.dp + margemTv,
                 ),
         ) {
             if (!deitado) {
@@ -1819,7 +1900,7 @@ fun PlayerScreen(
                         TextoSecundario("Trocar de canal")
                         proximosCanais.forEach { canalProximo ->
                             Box {
-                                CardCanal(canalProximo) {
+                                CardCanal(canalProximo, compacto = true) {
                                     aoTrocarCanal(canalProximo)
                                 }
                             }
@@ -1911,16 +1992,9 @@ fun PlayerScreen(
                     }
                     if (painel == "detalhes") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            // Em pé o título e o subtítulo já estão
-                            // logo acima: não duplicar (v0.2.22).
-                            if (deitado) {
-                                Text(
-                                    pedido.titulo,
-                                    color = NightCores.Texto,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
-                                )
-                            }
+                            // Título não duplica em nenhuma
+                            // orientação: em pé está logo acima,
+                            // deitado está na faixa do topo.
                             Text(
                                 listOf(
                                     if (deitado) pedido.subtitulo else "",
@@ -1953,7 +2027,7 @@ fun PlayerScreen(
                                         else -> proporcao
                                     },
                                     Modifier.weight(1f),
-                                    alturaMinima = 56,
+                                    alturaMinima = if (deitado) 50 else 56,
                                 ) {
                                     proporcao = when (proporcao) {
                                         "Automática" -> "Preencher"
@@ -1968,14 +2042,14 @@ fun PlayerScreen(
                                         "Favoritar"
                                     },
                                     Modifier.weight(1f),
-                                    alturaMinima = 56,
+                                    alturaMinima = if (deitado) 50 else 56,
                                 ) { aoAlternarFavorito() }
                             }
                             if (pipSuportado) {
                                 BotaoSecundario(
                                     "Janelinha (PiP)",
                                     Modifier.fillMaxWidth(),
-                                    alturaMinima = 56,
+                                    alturaMinima = if (deitado) 50 else 56,
                                 ) {
                                     runCatching {
                                         atividade
@@ -2109,7 +2183,9 @@ fun PlayerScreen(
                                 val tocando = canal.nome == pedido.titulo &&
                                     canal.categoria == pedido.categoriaAtual
                                 Box {
-                                    CardCanal(canal) { aoTrocarCanal(canal) }
+                                    CardCanal(canal, compacto = true) {
+                                        aoTrocarCanal(canal)
+                                    }
                                     if (tocando) {
                                         Text(
                                             "● Tocando",
@@ -2150,6 +2226,7 @@ fun PlayerScreen(
             painel != "fonte"
         ) Column(
             Modifier.align(Alignment.CenterEnd)
+                .zIndex(3f)
                 .then(
                     if (reservarBarras) Modifier.windowInsetsPadding(
                         InsetsCompose.statusBarsIgnoringVisibility
@@ -2157,37 +2234,45 @@ fun PlayerScreen(
                             .union(InsetsCompose.displayCutout),
                     ) else Modifier,
                 )
-                .padding(end = 10.dp)
-                .background(NightCores.Fundo.copy(alpha = 0.88f), FormaCard)
+                .padding(end = 8.dp + margemTv)
+                .background(NightCores.Fundo.copy(alpha = 0.96f), FormaCard)
                 .border(1.dp, NightCores.Borda, FormaCard)
-                .padding(vertical = 8.dp, horizontal = 6.dp),
+                .padding(vertical = 8.dp, horizontal = 4.dp),
             verticalArrangement = Arrangement.spacedBy(if (deitado) 2.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val alturaAcao = if (deitado) 56 else 80
-            AcaoPlayer(Icones.Legenda, "Áudio", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { lerFaixas(); painel = if (painel == "faixas") null else "faixas" }
-            AcaoPlayer(Icones.Fonte, "Fonte", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { painel = if (painel == "fonte") null else "fonte" }
-            AcaoPlayer(Icones.Atualizar, "Motor", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) {
+            AcaoPlayer(Icones.Legenda, "Áudio", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(56.dp)) { lerFaixas(); painel = if (painel == "faixas") null else "faixas" }
+            AcaoPlayer(Icones.Fonte, "Fonte", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(56.dp)) { painel = if (painel == "fonte") null else "fonte" }
+            AcaoPlayer(Icones.Atualizar, "Motor", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(56.dp)) {
                 tentativas.clear(); fontesTentadas.remove(indiceFonte)
                 motor = if (motor == Motor.MEDIA3) Motor.MPV else Motor.MEDIA3
                 if (resolvida == null) tentativaManual++; ultimoToque++
             }
-            AcaoPlayer(Icones.TelaCheia, "Tela", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { alternarTelaCheia() }
-            AcaoPlayer(Icones.Detalhes, "Info", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(64.dp)) { painel = if (painel == "detalhes") null else "detalhes" }
+            AcaoPlayer(Icones.TelaCheia, "Tela", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(56.dp)) { alternarTelaCheia() }
+            AcaoPlayer(Icones.Detalhes, "Info", compacto = true, alturaMinima = alturaAcao, modifier = Modifier.width(56.dp)) { painel = if (painel == "detalhes") null else "detalhes" }
         }
         // Estilo C: só Opções + indicador de gesto.
+        // Opções no canto superior direito, abaixo da faixa do
+        // topo deitado e ao lado do voltar em pé: nunca sobrepõe
+        // a barra inferior nem o "Trocar fonte" (print v0.2.22).
         if (!emPip && estiloPlayer == "Gestos" && transporteVisivel &&
             painel == null
         ) Box(
-            Modifier.align(Alignment.BottomEnd)
+            Modifier.align(Alignment.TopEnd)
+                .zIndex(3f)
                 .then(
                     if (reservarBarras) Modifier.windowInsetsPadding(
-                        InsetsCompose.navigationBarsIgnoringVisibility
+                        InsetsCompose.statusBarsIgnoringVisibility
+                            .union(InsetsCompose.navigationBarsIgnoringVisibility)
                             .union(InsetsCompose.displayCutout),
                     ) else Modifier,
                 )
-                .padding(14.dp)
-                .background(NightCores.Fundo.copy(alpha = 0.88f), FormaPilula)
+                .padding(
+                    end = 14.dp + margemTv,
+                    top = (if (deitado) 84.dp else 14.dp) + margemTv,
+                )
+                .background(NightCores.Fundo.copy(alpha = 0.92f), FormaPilula)
                 .border(1.dp, NightCores.Borda, FormaPilula)
                 .focoDpad(FormaPilula)
                 .clickable { painel = if (painel == "detalhes") null else "detalhes"; mostrarControles(focarPausa = ehTv) }
@@ -2201,17 +2286,20 @@ fun PlayerScreen(
             ) { Text(texto, color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
             LaunchedEffect(texto, ultimoToque) { delay(900); indicadorGesto = null }
         }
-        // Aba lateral de fontes: gaveta OPACA à direita sobre um
-        // véu que escurece o resto por igual (v0.2.22). Antes era
-        // translúcida e o fundo vazava por dentro dela, colidindo
-        // com título e botões de baixo (print). Tocar no véu ou
-        // voltar fecha a aba primeiro.
+        // Folha inferior de fontes/áudio/info (v0.2.23): opaca,
+        // largura total, abraçando o conteúdo — a gaveta lateral
+        // ocupava a altura toda com um vão enorme vazio embaixo
+        // e uma faixinha do fundo vazando na esquerda (print).
+        // Deitado/projetor a folha centra com largura máxima e o
+        // conteúdo rola dentro do teto. Tocar no véu ou voltar
+        // fecha a folha primeiro.
         if (!emPip && (painel == "fonte" ||
                 (estiloPlayer == "Dividido" &&
                     painel in listOf("faixas", "detalhes")))
         ) {
             Box(
                 Modifier.fillMaxSize()
+                    .zIndex(4f)
                     .background(
                         androidx.compose.ui.graphics.Color.Black
                             .copy(alpha = 0.55f),
@@ -2222,24 +2310,47 @@ fun PlayerScreen(
             )
             Column(
             Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 360.dp)
-                .background(NightCores.Fundo)
-                .border(1.dp, NightCores.Borda)
+                .align(Alignment.BottomCenter)
+                .zIndex(5f)
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .heightIn(
+                    max = alturaMaxFolhaDp(
+                        deitado, maxHeight.value,
+                    ).dp,
+                )
+                .background(
+                    NightCores.Fundo,
+                    RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                )
+                .border(
+                    1.dp, NightCores.Borda,
+                    RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                )
                 .pointerInput(Unit) { detectTapGestures { } }
                 .then(
                     if (reservarBarras) Modifier.windowInsetsPadding(
-                        InsetsCompose.statusBarsIgnoringVisibility
-                            .union(InsetsCompose.navigationBarsIgnoringVisibility)
+                        InsetsCompose.navigationBarsIgnoringVisibility
                             .union(InsetsCompose.displayCutout),
                     ) else Modifier,
                 )
                 .verticalScroll(rememberScrollState())
-                .padding(14.dp),
+                .padding(
+                    start = 16.dp + margemTv,
+                    end = 16.dp + margemTv,
+                    top = 10.dp,
+                    bottom = 20.dp + margemTv,
+                ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // Alça da folha: sinal de que abraça o conteúdo e
+            // fecha tocando fora/voltar.
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 44.dp, height = 5.dp)
+                    .background(NightCores.Borda, FormaPilula),
+            )
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -2351,14 +2462,77 @@ fun PlayerScreen(
             }
             if (estiloPlayer == "Dividido" && painel == "faixas") {
                 Text("Áudio e legenda", color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                faixasAudio.forEach { faixa -> LinhaFaixa(faixa) { selecionarFaixa(faixa) } }
-                faixasLegenda.forEach { faixa -> LinhaFaixa(faixa) { selecionarFaixa(faixa) } }
-                if (!mostrarBotaoFaixas(faixasAudio, faixasLegenda)) TextoSecundario("Sem áudio ou legenda extra neste motor.")
+                if (faixasAudio.size > 1) {
+                    TextoSecundario("Áudio")
+                    faixasAudio.forEach { faixa -> LinhaFaixa(faixa) { selecionarFaixa(faixa) } }
+                }
+                if (faixasLegenda.isNotEmpty()) {
+                    TextoSecundario("Legenda")
+                    LinhaFaixa(
+                        FaixaMidia(
+                            "legenda", null, "Desligada",
+                            faixasLegenda.none { it.selecionada }, -1, -1,
+                        ),
+                    ) { desligarLegenda() }
+                    faixasLegenda.forEach { faixa -> LinhaFaixa(faixa) { selecionarFaixa(faixa) } }
+                }
+                if (!mostrarBotaoFaixas(faixasAudio, faixasLegenda)) TextoSecundario("Esta fonte não traz áudio ou legenda extra neste motor.")
             }
             if (estiloPlayer == "Dividido" && painel == "detalhes") {
-                Text(pedido.titulo, color = NightCores.Texto, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                TextoSecundario(pedido.subtitulo)
-                TextoSecundario("Motor: " + if (motor == Motor.MEDIA3) "Media3" else "mpv")
+                // Sem título duplicado (já está no topo/abaixo do
+                // vídeo) e com as mesmas ações do Info dos outros
+                // estilos — antes era só texto, sem botão nenhum.
+                TextoSecundario(
+                    listOf(
+                        pedido.subtitulo,
+                        "Fonte ${indiceFonte + 1}/${fontes.size} · " +
+                            fonte?.astro.orEmpty(),
+                        "Motor " +
+                            if (motor == Motor.MEDIA3) "Media3" else "mpv",
+                        estado,
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                )
+                ultimoErro?.let { erro ->
+                    TextoSecundario("Último erro: $erro")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BotaoSecundario(
+                        "Proporção · " + when (proporcao) {
+                            "Automática" -> "Auto"
+                            else -> proporcao
+                        },
+                        Modifier.weight(1f),
+                        alturaMinima = if (deitado) 50 else 56,
+                    ) {
+                        proporcao = when (proporcao) {
+                            "Automática" -> "Preencher"
+                            "Preencher" -> "Esticar"
+                            else -> "Automática"
+                        }
+                    }
+                    BotaoSecundario(
+                        if (favorito) "Favoritado" else "Favoritar",
+                        Modifier.weight(1f),
+                        alturaMinima = if (deitado) 50 else 56,
+                    ) { aoAlternarFavorito() }
+                }
+                if (pipSuportado) {
+                    BotaoSecundario(
+                        "Janelinha (PiP)",
+                        Modifier.fillMaxWidth(),
+                        alturaMinima = if (deitado) 50 else 56,
+                    ) {
+                        runCatching {
+                            atividade?.enterPictureInPictureMode(
+                                br.night.proto.PonteJanelaFlutuante
+                                    .parametros(
+                                        contexto, pausado,
+                                        entradaAutomatica = false,
+                                    ),
+                            )
+                        }
+                    }
+                }
             }
             }
         }

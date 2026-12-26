@@ -300,6 +300,9 @@ fun BotaoSecundario(
         modifier
             .heightIn(min = alturaMinima.dp)
             .widthIn(min = 88.dp)
+            // Fundo opaco: botão só com borda deixava o vídeo
+            // vazar por dentro dele no painel deitado (print).
+            .background(NightCores.PainelInterno, FormaPilula)
             .border(1.dp, NightCores.Borda, FormaPilula)
             .focoDpad(FormaPilula)
             .solicitarFocoSe(focoInicial && habilitado, chaveFoco)
@@ -558,6 +561,11 @@ fun CardCanal(
     canal: Canal,
     favorito: Boolean = false,
     modifier: Modifier = Modifier,
+    // Compacto (v0.2.23): dentro do player o cartão divide a
+    // largura com a coluna Lateral e o nome truncava em
+    // "24H Dois H...". Logo menor, nome em até 2 linhas e
+    // rótulo da fonte menor devolvem o nome inteiro.
+    compacto: Boolean = false,
     aoClicar: () -> Unit,
 ) {
     Row(
@@ -566,24 +574,30 @@ fun CardCanal(
             .background(NightCores.Painel, FormaCard)
             .focoDpad()
             .clickable { aoClicar() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(
+                horizontal = if (compacto) 10.dp else 12.dp,
+                vertical = if (compacto) 8.dp else 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(
+            if (compacto) 8.dp else 12.dp,
+        ),
     ) {
-        QuadradoLogo(canal.nome, canal.logo)
+        QuadradoLogo(canal.nome, canal.logo, tamanho = if (compacto) 44 else 56)
         Column(Modifier.weight(1f)) {
             Text(
                 canal.nome,
                 color = NightCores.Texto,
-                fontSize = 17.sp,
+                fontSize = if (compacto) 15.sp else 17.sp,
+                lineHeight = if (compacto) 18.sp else 20.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = if (compacto) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 canal.categoria,
                 color = NightCores.TextoSecundario,
-                fontSize = 14.sp,
+                fontSize = if (compacto) 13.sp else 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -596,7 +610,8 @@ fun CardCanal(
             Icones.doAstro(astro)?.let { icone ->
                 Icon(
                     icone, contentDescription = null,
-                    tint = NightCores.Destaque, modifier = Modifier.size(19.dp),
+                    tint = NightCores.Destaque,
+                    modifier = Modifier.size(if (compacto) 15.dp else 19.dp),
                 )
             }
         }
@@ -605,7 +620,7 @@ fun CardCanal(
                 if (canal.fontes.size > 1) " (${canal.fontes.size})" else "",
             color = NightCores.Destaque,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp,
+            fontSize = if (compacto) 12.sp else 14.sp,
             maxLines = 1,
             softWrap = false,
         )
