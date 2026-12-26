@@ -11,13 +11,13 @@ android {
 
     defaultConfig {
         applicationId = "br.night.proto"
-        // Android 7 (celular antigo) é o piso. O libmpv declara
+        // Android 7 (celular velho do usuário) é o piso. O libmpv declara
         // minSdk 26 no manifesto dele: o overrideLibrary no manifesto do app
         // deixa instalar no 24/25, e o código só chama o mpv em API >= 26.
         minSdk = 24
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.2.17-prototipo"
+        versionCode = 20
+        versionName = "0.2.18-prototipo"
     }
 
     // Um APK por arquitetura: o projetor e o celular velho podem ser 32-bit,

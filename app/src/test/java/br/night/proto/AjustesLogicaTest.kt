@@ -5,9 +5,11 @@ import br.night.proto.data.OPCOES_MOTOR
 import br.night.proto.data.OPCOES_ORDENACAO
 import br.night.proto.data.OPCOES_PROPORCAO
 import br.night.proto.data.OPCOES_QUALIDADE
+import br.night.proto.data.AssetAtualizacao
 import br.night.proto.data.ResultadoAtualizacao
 import br.night.proto.data.avaliarAtualizacao
 import br.night.proto.data.compararVersoes
+import br.night.proto.data.escolherAssetAtualizacao
 import br.night.proto.data.filtrarAjustes
 import br.night.proto.data.formatarMb
 import br.night.proto.data.fracaoCache
@@ -236,6 +238,45 @@ class AjustesLogicaTest {
             textoAtualizacao(
                 ResultadoAtualizacao.SemRelease, "0.2.16-prototipo",
             ).contains("Ainda não há versão publicada"),
+        )
+    }
+
+    @Test
+    fun `asset da atualizacao segue a arquitetura do aparelho`() {
+        val assets = listOf(
+            AssetAtualizacao(
+                "night-air-0.2.18-armeabi-v7a.apk", "https://x/v7a.apk", 10,
+            ),
+            AssetAtualizacao(
+                "night-air-0.2.18-arm64.apk", "https://x/arm64.apk", 11,
+            ),
+            AssetAtualizacao("codigo-fonte.zip", "https://x/fonte.zip", 12),
+        )
+        assertEquals(
+            "night-air-0.2.18-arm64.apk",
+            escolherAssetAtualizacao(
+                assets, listOf("arm64-v8a", "armeabi-v7a"),
+            )?.nome,
+        )
+        assertEquals(
+            "night-air-0.2.18-armeabi-v7a.apk",
+            escolherAssetAtualizacao(assets, listOf("armeabi-v7a"))?.nome,
+        )
+        // Sem APK da arquitetura: nada, nunca o errado.
+        assertEquals(
+            null,
+            escolherAssetAtualizacao(
+                assets.filter { it.nome.contains("arm64") },
+                listOf("armeabi-v7a"),
+            ),
+        )
+        val resultado = avaliarAtualizacao(
+            "0.2.17-prototipo", 200, "v0.2.18", assets[1],
+        )
+        assertTrue(resultado is ResultadoAtualizacao.NovaVersao)
+        assertEquals(
+            assets[1],
+            (resultado as ResultadoAtualizacao.NovaVersao).asset,
         )
     }
 }

@@ -10,6 +10,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1063,6 +1064,117 @@ fun PlayerScreen(
                         }
                     },
             )
+
+            // Transporte dentro do vídeo (folha): -10, pausar/tocar
+            // grande no meio, +10; progresso e tempos na base.
+            if (!emPip && controlesVisiveis) {
+                Row(
+                    Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(36.dp),
+                ) {
+                    if (!pedido.aoVivo) {
+                        Box(
+                            Modifier.size(56.dp)
+                                .focoDpad(CircleShape)
+                                .clickable { buscar(-10_000) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icones.Retroceder,
+                                contentDescription = "Voltar 10 segundos",
+                                tint = NightCores.Texto,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.size(64.dp)
+                            .focoDpad(CircleShape)
+                            .focusRequester(focoPausaSolicitante)
+                            .clickable { alternarPausa() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (pausado) Icones.Play else Icones.Pausa,
+                            contentDescription =
+                                if (pausado) "Tocar" else "Pausar",
+                            tint = NightCores.Destaque,
+                            modifier = Modifier.size(48.dp),
+                        )
+                    }
+                    if (!pedido.aoVivo) {
+                        Box(
+                            Modifier.size(56.dp)
+                                .focoDpad(CircleShape)
+                                .clickable { buscar(10_000) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icones.Avancar,
+                                contentDescription = "Avançar 10 segundos",
+                                tint = NightCores.Texto,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    }
+                }
+                if (!pedido.aoVivo && duracaoMs > 0) {
+                    Column(
+                        Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Slider(
+                            value = fracaoProgresso(
+                                posicaoMs, duracaoMs, arrastando,
+                            ),
+                            valueRange = 0f..1f,
+                            onValueChange = {
+                                arrastando = it.coerceIn(0f, 1f)
+                            },
+                            onValueChangeFinished = {
+                                val alvo = alvoBuscaMs(
+                                    arrastando ?: 0f, duracaoMs,
+                                )
+                                runCatching {
+                                    if (motor == Motor.MEDIA3) {
+                                        exo?.seekTo(alvo)
+                                    } else {
+                                        mpv?.buscarAbsoluto(alvo / 1000)
+                                    }
+                                }
+                                posicaoMs = alvo
+                                arrastando = null
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = NightCores.Destaque,
+                                activeTrackColor = NightCores.Destaque,
+                                inactiveTrackColor = NightCores.Borda,
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                                .focoDpad(FormaPilula),
+                        )
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(
+                                formatarTempo(
+                                    arrastando?.let {
+                                        (it * duracaoMs).toLong()
+                                    } ?: posicaoMs,
+                                ),
+                                color = NightCores.Texto,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                formatarTempo(duracaoMs),
+                                color = NightCores.TextoSecundario,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+            }
             if (pedido.aoVivo) {
                 Box(
                     Modifier
@@ -1186,98 +1298,216 @@ fun PlayerScreen(
                             .union(InsetsCompose.displayCutout),
                     ) else Modifier,
                 )
+                .then(
+                    if (!deitado) {
+                        Modifier.verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
             if (!deitado) {
                 Text(
                     pedido.titulo,
                     color = NightCores.Texto,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     pedido.subtitulo,
                     color = NightCores.TextoSecundario,
-                    fontSize = 13.sp,
-                    maxLines = 1,
+                    fontSize = 15.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // Qual fonte está rodando: visível e legível (ajuste pode esconder).
-            if (ajustes.mostrarIndicadorFonte) Box(
+            // Cartão da fonte (folha): só qual fonte está, sem
+            // narrar o que está fazendo ("tentando…" saiu a pedido
+            // do usuário). Erro de verdade aparece nomeado abaixo.
+            if (ajustes.mostrarIndicadorFonte) Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = if (deitado) 0.dp else 8.dp)
+                    .padding(top = if (deitado) 0.dp else 12.dp)
                     .background(NightCores.Painel, FormaCard)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Box(
+                    Modifier.size(10.dp)
+                        .background(NightCores.Destaque, CircleShape),
+                )
                 Text(
                     "Fonte ${indiceFonte + 1}/${fontes.size} · " +
-                        "${fonte?.astro.orEmpty()}" +
+                        fonte?.astro.orEmpty() +
                         (fonte?.audio?.let {
-                            " · " + if (it == "dub") "Dublado" else "Legendado"
+                            " · " + if (it == "dub") {
+                                "Dublado"
+                            } else {
+                                "Legendado"
+                            }
                         } ?: "") +
-                        " · Motor ${if (motor == Motor.MEDIA3) "Media3" else "mpv"}" +
-                        " · $estado",
+                        " · ${if (motor == Motor.MEDIA3) "Media3" else "mpv"}",
+                    color = NightCores.Texto,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Trocar fonte",
                     color = NightCores.Destaque,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
-                    maxLines = if (deitado) 1 else 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .focoDpad(FormaPilula)
+                        .clickable {
+                            painel = if (painel == "fonte") null else "fonte"
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                 )
             }
-            // Cartão de fonte falhou: nomeia quem falhou e o que
-            // está sendo tentado agora (estado real do ciclo).
-            if (ultimoErro != null && estado != "tocando" && !terminou) {
+            // Fonte falhou (folha): só quando nenhuma tocou de
+            // verdade — nomeia, e oferece motor/próxima/todas.
+            val nenhumaTocou = estado.contains("nenhuma") ||
+                estado.contains("não tocou")
+            if (nenhumaTocou && !terminou) {
                 Column(
-                    Modifier.fillMaxWidth().padding(top = 8.dp)
-                        .background(NightCores.Painel, FormaCard)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        "Fonte ${indiceFonte + 1} · ${fonte?.astro.orEmpty()} " +
-                            "não respondeu",
-                        color = androidx.compose.ui.graphics.Color(0xFFFF7A7A),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                    )
-                    Text(
-                        estado,
-                        color = NightCores.TextoSecundario,
-                        fontSize = 14.sp,
-                    )
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(NightCores.Painel, FormaCard)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "Fonte ${indiceFonte + 1} · " +
+                                "${fonte?.astro.orEmpty()} não respondeu",
+                            color = NightCores.Erro,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                        )
+                        Text(
+                            estado,
+                            color = NightCores.TextoSecundario,
+                            fontSize = 14.sp,
+                        )
+                    }
+                    BotaoPrimario(
+                        if (motor == Motor.MEDIA3) {
+                            "Usar mpv"
+                        } else {
+                            "Usar Media3"
+                        },
+                        Modifier.fillMaxWidth(),
+                        habilitado = MpvEngine.disponivel ||
+                            motor == Motor.MPV,
+                    ) {
+                        tentativas.clear()
+                        fontesTentadas.remove(indiceFonte)
+                        motor = if (motor == Motor.MEDIA3) {
+                            Motor.MPV
+                        } else {
+                            Motor.MEDIA3
+                        }
+                        if (resolvida == null) tentativaManual++
+                        ultimoToque++
+                    }
+                    BotaoSecundario(
+                        "Próxima fonte",
+                        Modifier.fillMaxWidth(),
+                        habilitado = ordemCiclo.size > 1,
+                    ) {
+                        val posicao = ordemCiclo.indexOf(indiceFonte)
+                        val alvo = ordemCiclo[
+                            (posicao + 1).mod(ordemCiclo.size)
+                        ]
+                        tentativas.clear()
+                        fontesTentadas.clear()
+                        ordemCiclo = ordemCicloFontes(fontes, alvo)
+                        indiceFonte = alvo
+                        motor = motorInicial()
+                        ultimoErro = null
+                        tentativaManual++
+                        ultimoToque++
+                    }
+                    BotaoSecundario(
+                        "Ver todas as fontes",
+                        Modifier.fillMaxWidth(),
+                    ) { painel = "fonte" }
                 }
             }
             if (terminou && pedido.proximoRotulo != null &&
                 aoProximoEpisodio != null && !proximoCancelado
             ) {
                 Column(
-                    Modifier.fillMaxWidth().padding(top = 8.dp)
-                        .background(NightCores.Painel, FormaCard)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         "Próximo episódio",
                         color = NightCores.Texto,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
+                        fontSize = 22.sp,
                     )
-                    TextoSecundario(
-                        "${pedido.proximoRotulo} · começa em " +
-                            "${contagemProximo} s",
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BotaoPrimario(
-                            "Reproduzir agora", Modifier.weight(1f),
-                            icone = Icones.Play, focoInicial = true,
-                        ) { aoProximoEpisodio.invoke() }
-                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
-                            proximoCancelado = true
+                    TextoSecundario("Começa em $contagemProximo s")
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(NightCores.Painel, FormaCard)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            Modifier.size(width = 86.dp, height = 56.dp)
+                                .background(
+                                    NightCores.Selecionado, FormaCard,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icones.Play, contentDescription = null,
+                                tint = NightCores.Destaque,
+                                modifier = Modifier.size(26.dp),
+                            )
                         }
+                        Text(
+                            pedido.proximoRotulo,
+                            color = NightCores.Texto,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().height(5.dp)
+                            .background(NightCores.Borda, FormaPilula),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(
+                                    (8 - contagemProximo) / 8f,
+                                )
+                                .height(5.dp)
+                                .background(
+                                    NightCores.Destaque, FormaPilula,
+                                ),
+                        )
+                    }
+                    BotaoPrimario(
+                        "Reproduzir agora", Modifier.fillMaxWidth(),
+                        icone = Icones.Play, focoInicial = true,
+                    ) { aoProximoEpisodio.invoke() }
+                    BotaoSecundario("Cancelar", Modifier.fillMaxWidth()) {
+                        proximoCancelado = true
                     }
                 }
             }
@@ -1288,161 +1518,172 @@ fun PlayerScreen(
                     fontSize = 12.sp,
                 )
             }
-            if (!pedido.aoVivo && duracaoMs > 0) {
-                Slider(
-                    value = fracaoProgresso(posicaoMs, duracaoMs, arrastando),
-                    valueRange = 0f..1f,
-                    onValueChange = { arrastando = it.coerceIn(0f, 1f) },
-                    onValueChangeFinished = {
-                        val fracao = arrastando ?: 0f
-                        val alvo = alvoBuscaMs(fracao, duracaoMs)
-                        runCatching {
-                            if (motor == Motor.MEDIA3) {
-                                exo?.seekTo(alvo)
-                            } else {
-                                mpv?.buscarAbsoluto(alvo / 1000)
-                            }
-                        }
-                        posicaoMs = alvo
-                        arrastando = null
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = NightCores.Destaque,
-                        activeTrackColor = NightCores.Destaque,
-                        inactiveTrackColor = NightCores.Borda,
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-                        .focoDpad(FormaPilula),
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    Text(
-                        formatarTempo(
-                            arrastando?.let { (it * duracaoMs).toLong() }
-                                ?: posicaoMs,
-                        ),
-                        color = NightCores.Destaque,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "-${formatarTempo((duracaoMs - posicaoMs).coerceAtLeast(0))}",
-                        color = NightCores.TextoSecundario,
-                        fontSize = 13.sp,
-                    )
+            // Ações em círculos da folha, dividindo a largura —
+            // nada cortado na borda. Motor troca Media3/mpv aqui.
+            fun trocarMotor() {
+                tentativas.clear()
+                fontesTentadas.remove(indiceFonte)
+                motor = if (motor == Motor.MEDIA3) {
+                    Motor.MPV
+                } else {
+                    Motor.MEDIA3
                 }
+                if (resolvida == null) tentativaManual++
+                ultimoToque++
             }
-            // Ações numa linha só (rola se não couber): pausar e
-            // avançar/voltar junto de Fonte/Detalhes/etc. A seta na
-            // borda avisa que rola — botão cortado calado ("Prop…"
-            // no print de o usuário) não pode parecer o último.
-            val estadoAcoes = rememberLazyListState()
-            Box(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-            LazyRow(
-                Modifier.fillMaxWidth(),
-                state = estadoAcoes,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    end = 30.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                if (!pedido.aoVivo) item {
-                    AcaoPlayer(Icones.Retroceder, "Voltar 10s") { buscar(-10_000) }
-                }
-                item {
-                    AcaoPlayer(
-                        if (pausado) Icones.Play else Icones.Pausa,
-                        if (pausado) "Tocar" else "Pausar",
-                        solicitanteFoco = focoPausaSolicitante,
-                    ) { alternarPausa() }
-                }
-                if (!pedido.aoVivo) item {
-                    AcaoPlayer(Icones.Avancar, "Avançar 10s") { buscar(10_000) }
-                }
-                item {
-                    AcaoPlayer(Icones.Fonte, "Fonte") {
-                        painel = if (painel == "fonte") null else "fonte"
-                    }
-                }
-                if (mostrarBotaoFaixas(faixasAudio, faixasLegenda)) item {
-                    AcaoPlayer(Icones.Legenda, "Áudio") {
-                        lerFaixas()
-                        painel = if (painel == "faixas") null else "faixas"
-                    }
-                }
-                item {
-                    AcaoPlayer(Icones.Detalhes, "Info") {
-                        painel = if (painel == "detalhes") null else "detalhes"
-                    }
-                }
-                item {
-                    AcaoPlayer(Icones.Proporcao, "Proporção") {
-                        proporcao = when (proporcao) {
-                            "Automática" -> "Preencher"
-                            "Preencher" -> "Esticar"
-                            else -> "Automática"
-                        }
-                        estado = "proporção: $proporcao"
-                    }
-                }
-                item {
+                if (pedido.aoVivo) {
                     AcaoPlayer(
                         if (favorito) Icones.CoracaoCheio else Icones.Coracao,
                         "Favoritar",
+                        modifier = Modifier.weight(1f),
                     ) { aoAlternarFavorito() }
+                    if (pipSuportado) {
+                        AcaoPlayer(
+                            Icones.JanelaFlutuante, "Janelinha",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            runCatching {
+                                atividade?.enterPictureInPictureMode(
+                                    br.night.proto.PonteJanelaFlutuante
+                                        .parametros(
+                                            contexto, pausado,
+                                            entradaAutomatica = false,
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                    AcaoPlayer(
+                        Icones.Tv, "Canais",
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        painel = if (painel == "canais") null else "canais"
+                    }
+                    AcaoPlayer(
+                        Icones.Atualizar,
+                        if (motor == Motor.MEDIA3) "Motor mpv" else "Motor Media3",
+                        modifier = Modifier.weight(1f),
+                    ) { trocarMotor() }
+                    AcaoPlayer(
+                        Icones.TelaCheia, "Tela",
+                        modifier = Modifier.weight(1f),
+                    ) { alternarTelaCheia() }
+                } else {
+                    if (pedido.rotuloExtra == "Episódios") {
+                        AcaoPlayer(
+                            Icones.Listas, "Episód.",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            painel = if (painel == "detalhes") {
+                                null
+                            } else {
+                                "detalhes"
+                            }
+                        }
+                    }
+                    AcaoPlayer(
+                        Icones.Legenda, "Áudio",
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        lerFaixas()
+                        painel = if (painel == "faixas") null else "faixas"
+                    }
+                    AcaoPlayer(
+                        Icones.Fonte, "Fonte",
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        painel = if (painel == "fonte") null else "fonte"
+                    }
+                    AcaoPlayer(
+                        Icones.Atualizar,
+                        if (motor == Motor.MEDIA3) "Motor mpv" else "Motor Media3",
+                        modifier = Modifier.weight(1f),
+                    ) { trocarMotor() }
+                    AcaoPlayer(
+                        Icones.TelaCheia, "Tela",
+                        modifier = Modifier.weight(1f),
+                    ) { alternarTelaCheia() }
+                    if (pedido.rotuloExtra != "Episódios") {
+                        AcaoPlayer(
+                            Icones.Detalhes, "Info",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            painel = if (painel == "detalhes") {
+                                null
+                            } else {
+                                "detalhes"
+                            }
+                        }
+                    }
                 }
-                if (pipSuportado) item {
-                    AcaoPlayer(Icones.JanelaFlutuante, "Janelinha") {
-                        runCatching {
-                            atividade?.enterPictureInPictureMode(
-                                br.night.proto.PonteJanelaFlutuante.parametros(
-                                    contexto, pausado,
-                                    entradaAutomatica = false,
-                                ),
+            }
+            // Trocar de canal / A seguir (folha, em pé): próximo da
+            // lista ou próximo episódio, sem inventar parecido.
+            if (!deitado && painel == null) {
+                if (pedido.aoVivo && pedido.todosCanais.size > 1) {
+                    val indiceAtual = pedido.todosCanais.indexOfFirst {
+                        it.nome == pedido.titulo &&
+                            it.categoria == pedido.categoriaAtual
+                    }
+                    val proximoCanal = pedido.todosCanais[
+                        (indiceAtual + 1).mod(pedido.todosCanais.size)
+                    ]
+                    Column(
+                        Modifier.padding(top = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextoSecundario("Trocar de canal")
+                        Box {
+                            CardCanal(proximoCanal) {
+                                aoTrocarCanal(proximoCanal)
+                            }
+                        }
+                    }
+                }
+                if (!pedido.aoVivo && pedido.proximoRotulo != null &&
+                    !terminou
+                ) {
+                    Column(
+                        Modifier.padding(top = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextoSecundario("A seguir")
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(NightCores.Painel, FormaCard)
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement =
+                                Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 86.dp, height = 56.dp)
+                                    .background(
+                                        NightCores.Selecionado, FormaCard,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icones.Play, contentDescription = null,
+                                    tint = NightCores.Destaque,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Text(
+                                pedido.proximoRotulo,
+                                color = NightCores.Texto,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
                             )
                         }
                     }
                 }
-                item {
-                    AcaoPlayer(Icones.TelaCheia, "Tela") { alternarTelaCheia() }
-                }
-                item {
-                    AcaoPlayer(
-                        if (pedido.aoVivo) Icones.Tv else Icones.Listas,
-                        pedido.rotuloExtra,
-                    ) {
-                        if (pedido.todosCanais.isNotEmpty()) {
-                            painel = if (painel == "canais") null else "canais"
-                        } else {
-                            painel = if (painel == "detalhes") null else "detalhes"
-                        }
-                    }
-                }
-            }
-            if (estadoAcoes.canScrollForward) {
-                Text(
-                    "›",
-                    color = NightCores.Destaque,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .background(NightCores.Painel, CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 2.dp),
-                )
-            }
-            if (estadoAcoes.canScrollBackward) {
-                Text(
-                    "‹",
-                    color = NightCores.Destaque,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .background(NightCores.Painel, CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 2.dp),
-                )
-            }
             }
 
             // Painel (fonte/detalhes/canais): deitado rola dentro de
@@ -1523,6 +1764,48 @@ fun PlayerScreen(
                                     fontSize = 14.sp,
                                 )
                             }
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(10.dp),
+                            ) {
+                                BotaoSecundario(
+                                    "Proporção: $proporcao",
+                                    Modifier.weight(1f),
+                                ) {
+                                    proporcao = when (proporcao) {
+                                        "Automática" -> "Preencher"
+                                        "Preencher" -> "Esticar"
+                                        else -> "Automática"
+                                    }
+                                }
+                                BotaoSecundario(
+                                    if (favorito) {
+                                        "Favoritado"
+                                    } else {
+                                        "Favoritar"
+                                    },
+                                    Modifier.weight(1f),
+                                ) { aoAlternarFavorito() }
+                            }
+                            if (pipSuportado) {
+                                BotaoSecundario(
+                                    "Janelinha (PiP)",
+                                    Modifier.fillMaxWidth(),
+                                ) {
+                                    runCatching {
+                                        atividade
+                                            ?.enterPictureInPictureMode(
+                                                br.night.proto
+                                                    .PonteJanelaFlutuante
+                                                    .parametros(
+                                                        contexto, pausado,
+                                                        entradaAutomatica =
+                                                            false,
+                                                    ),
+                                            )
+                                    }
+                                }
+                            }
                         }
                     }
                     if (painel != "faixas") {
@@ -1536,8 +1819,14 @@ fun PlayerScreen(
                         receitas = receitas,
                         motorReceita = motorReceita,
                         audioPadrao = ajustes.audioPadrao,
-                        rotuloAtiva = "Ativa",
+                        rotuloAtiva = "Tocando",
                         focoInicial = true,
+                        comAudio = !pedido.aoVivo,
+                        titulo = if (pedido.aoVivo) {
+                            "Fontes de ${pedido.titulo}"
+                        } else {
+                            "Áudio e fonte"
+                        },
                     ) { indice ->
                         tentativas.clear()
                         fontesTentadas.clear()
@@ -1792,12 +2081,12 @@ private fun AcaoPlayer(
     icone: androidx.compose.ui.graphics.vector.ImageVector,
     rotulo: String,
     solicitanteFoco: FocusRequester? = null,
+    modifier: Modifier = Modifier,
     aoClicar: () -> Unit,
 ) {
     Column(
-        Modifier
-            .widthIn(min = 68.dp)
-            .heightIn(min = 64.dp)
+        modifier
+            .heightIn(min = 78.dp)
             .focoDpad(FormaCard)
             .then(
                 if (solicitanteFoco != null) {
@@ -1807,12 +2096,18 @@ private fun AcaoPlayer(
                 },
             )
             .clickable { aoClicar() }
-            .padding(horizontal = 6.dp, vertical = 7.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(icone, contentDescription = rotulo, tint = NightCores.Texto,
-            modifier = Modifier.size(24.dp))
+        Box(
+            Modifier.size(54.dp)
+                .border(1.dp, NightCores.Borda, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icone, contentDescription = rotulo, tint = NightCores.Texto,
+                modifier = Modifier.size(24.dp))
+        }
         Text(
             rotulo, color = NightCores.TextoSecundario, fontSize = 12.sp,
             lineHeight = 15.sp, maxLines = 1, softWrap = false,

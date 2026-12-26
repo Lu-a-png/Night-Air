@@ -69,6 +69,7 @@ object NightCores {
     val TextoSecundario = Color(0xFF9A9CB4)
     val Borda = Color(0xFF3A3D55)
     val SwitchOff = Color(0xFF46485A)
+    val Erro = Color(0xFFFF8A80)
 }
 
 val FormaCard = RoundedCornerShape(16.dp)
@@ -201,7 +202,7 @@ fun lembrarTecladoAberto(): Boolean {
  * Campo de texto: ao perder o foco (seta pra grade/categoria,
  * voltar, trocar de tela), esconde o teclado EXPLICITAMENTE.
  * No projetor, só mover o foco não esconde — o teclado ficava
- * cobrindo metade da tela inicial (foto de o usuário, 24/12).
+ * cobrindo metade da tela inicial (foto do usuário, 24/12).
  */
 @Composable
 fun Modifier.esconderTecladoAoPerderFoco(): Modifier {

@@ -268,8 +268,11 @@ sealed class ResultadoAtualizacao {
     /** Já está na versão mais recente publicada. */
     data class Atualizado(val versaoPublicada: String) : ResultadoAtualizacao()
 
-    /** Há versão mais nova publicada. */
-    data class NovaVersao(val versaoPublicada: String) : ResultadoAtualizacao()
+    /** Há versão mais nova publicada, com o APK desta arquitetura. */
+    data class NovaVersao(
+        val versaoPublicada: String,
+        val asset: AssetAtualizacao? = null,
+    ) : ResultadoAtualizacao()
 }
 
 /**
@@ -277,10 +280,36 @@ sealed class ResultadoAtualizacao {
  * do GitHub e da tag da release mais recente (null se não veio).
  * Pura e testável; quem busca na rede é a tela.
  */
+/** Arquivo APK de uma release publicada. */
+data class AssetAtualizacao(
+    val nome: String,
+    val endereco: String,
+    val tamanhoBytes: Long = 0L,
+)
+
+/**
+ * APK certo para a arquitetura do aparelho, pelo nome do asset da
+ * release (arm64 = 64-bit, armeabi-v7a = 32-bit). Aparelho 64-bit
+ * prefere arm64; sem asset da arquitetura, null — nunca baixar o
+ * APK errado fingindo que serve.
+ */
+fun escolherAssetAtualizacao(
+    assets: List<AssetAtualizacao>,
+    abisAparelho: List<String>,
+): AssetAtualizacao? {
+    val apks = assets.filter {
+        it.nome.lowercase().endsWith(".apk") && it.endereco.isNotBlank()
+    }
+    val quer64 = abisAparelho.any { it.contains("arm64") || it.contains("x86_64") }
+    val preferido = if (quer64) "arm64" else "armeabi-v7a"
+    return apks.firstOrNull { it.nome.lowercase().contains(preferido) }
+}
+
 fun avaliarAtualizacao(
     versaoAtual: String,
     statusHttp: Int,
     tagPublicada: String?,
+    asset: AssetAtualizacao? = null,
 ): ResultadoAtualizacao = when {
     statusHttp == 404 -> ResultadoAtualizacao.SemRelease
     statusHttp !in 200..299 -> ResultadoAtualizacao.Falha(
@@ -289,7 +318,9 @@ fun avaliarAtualizacao(
     )
     tagPublicada.isNullOrBlank() -> ResultadoAtualizacao.SemRelease
     compararVersoes(tagPublicada, versaoAtual) > 0 ->
-        ResultadoAtualizacao.NovaVersao(tagPublicada.trim().removePrefix("v"))
+        ResultadoAtualizacao.NovaVersao(
+            tagPublicada.trim().removePrefix("v"), asset,
+        )
     else -> ResultadoAtualizacao.Atualizado(
         tagPublicada.trim().removePrefix("v"),
     )

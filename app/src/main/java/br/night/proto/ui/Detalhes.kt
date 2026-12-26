@@ -2,6 +2,7 @@ package br.night.proto.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -35,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +65,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun TopoDetalhe(contexto: String, aoVoltar: () -> Unit) {
+private fun TopoDetalhe(
+    contexto: String,
+    favorito: Boolean = false,
+    aoFavoritar: (() -> Unit)? = null,
+    aoVoltar: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -80,21 +88,45 @@ private fun TopoDetalhe(contexto: String, aoVoltar: () -> Unit) {
         }
         Text(
             contexto,
-            color = NightCores.Destaque,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
+            color = NightCores.TextoSecundario,
+            fontSize = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        if (aoFavoritar != null) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .focoDpad(FormaPilula)
+                    .clickable { aoFavoritar() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (favorito) Icones.CoracaoCheio else Icones.Coracao,
+                    contentDescription =
+                        if (favorito) "Desfavoritar" else "Favoritar",
+                    tint = if (favorito) {
+                        NightCores.Destaque
+                    } else {
+                        NightCores.Texto
+                    },
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
     }
 }
 
 /**
- * Seletor de fontes aprovado pelo o usuário: abas Dublado | Legendado
- * | Outras com contagem, menu suspenso (estilo categoria) só com as
- * fontes do áudio selecionado e Testar fontes ao lado. Áudio não
- * declarado cai em Outras, nunca inventado. Índices são os da lista
- * completa de fontes. Usado no detalhe e dentro do player.
+ * Seletor de fontes fiel às folhas do usuário (2026-12-26):
+ * filme/série têm abas Dublado/Legendado/Outras com contagem sem
+ * cortar ("Dublado 2"); canal NÃO tem aba de áudio — fontes direto.
+ * Linhas com ponto, nome e estado à direita (Melhor/OK/tempo/
+ * Falhou/Tocando); selecionada com borda amarela. Testar fontes
+ * vira a tela da folha 4: progresso, linhas com ✓/tempo,
+ * testando…/Falhou/na fila, Usar a mais rápida e Cancelar.
+ * Índices são os da lista completa. Usado no detalhe e no player.
  */
 @Composable
 internal fun SeletorFontes(
@@ -105,26 +137,21 @@ internal fun SeletorFontes(
     motorReceita: MotorReceita,
     audioPadrao: String = "Dublado",
     rotuloAtiva: String? = null,
-    // Player: ao abrir o painel Fonte, o foco cai no menu suspenso.
-    // No detalhe quem recebe o foco inicial é o Assistir.
     focoInicial: Boolean = false,
+    // Canal não tem Dublado/Legendado: sem abas, fontes direto.
+    comAudio: Boolean = true,
+    // Título do painel (player): "Fontes de Band" / "Áudio e fonte".
+    titulo: String? = null,
     aoSelecionar: (Int) -> Unit,
 ) {
     val escopo = rememberCoroutineScope()
     var testes by remember(fontes) { mutableStateOf<Map<Int, String>>(emptyMap()) }
-    // Tempo medido de verdade em cada teste (ms), só de quem terminou.
-    var temposTeste by remember(fontes) { mutableStateOf<Map<Int, Long>>(emptyMap()) }
+    var temposTeste by remember(fontes) {
+        mutableStateOf<Map<Int, Long>>(emptyMap())
+    }
     var testando by remember(fontes) { mutableStateOf(false) }
     var trabalhoTeste by remember(fontes) {
         mutableStateOf<kotlinx.coroutines.Job?>(null)
-    }
-    var aberto by remember(fontes) { mutableStateOf(false) }
-    // Ao fechar a lista (escolher fonte ou voltar), o foco volta
-    // para o menu suspenso em vez de sumir com a linha que saiu.
-    var voltasFocoMenu by remember(fontes) { mutableIntStateOf(0) }
-    BackHandler(enabled = aberto) {
-        aberto = false
-        voltasFocoMenu++
     }
 
     val abas = listOf("dub" to "Dublado", "leg" to "Legendado", null to "Outras")
@@ -134,10 +161,11 @@ internal fun SeletorFontes(
         mutableIntStateOf(
             run {
                 val daSelecionada = fontes.getOrNull(selecionada)?.audio
-                val indiceSelecionada = abas.indexOfFirst { it.first == daSelecionada }
+                val indiceSelecionada =
+                    abas.indexOfFirst { it.first == daSelecionada }
                 when {
-                    indiceSelecionada >= 0 && contagens[indiceSelecionada] > 0 ->
-                        indiceSelecionada
+                    indiceSelecionada >= 0 &&
+                        contagens[indiceSelecionada] > 0 -> indiceSelecionada
                     else -> {
                         val padrao = when (audioPadrao) {
                             "Legendado" -> 1
@@ -147,142 +175,165 @@ internal fun SeletorFontes(
                         if (contagens.getOrElse(padrao) { 0 } > 0) {
                             padrao
                         } else {
-                            contagens.indexOfFirst { it > 0 }.coerceAtLeast(0)
+                            contagens.indexOfFirst { it > 0 }
+                                .coerceAtLeast(0)
                         }
                     }
                 }
             },
         )
     }
-    val indicesAba = fontes.indices.filter { daAba(abas[abaSel].first, fontes[it]) }
-    val fonteSelecionada = fontes.getOrNull(selecionada)
+    val indicesVisiveis = if (comAudio) {
+        fontes.indices.filter { daAba(abas[abaSel].first, fontes[it]) }
+    } else {
+        fontes.indices.toList()
+    }
+    val maisRapida = temposTeste
+        .filter { testes[it.key] == "OK" }
+        .minByOrNull { it.value }?.key
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Segmentado(
-            opcoes = abas.mapIndexed { i, (_, rotulo) -> "$rotulo (${contagens[i]})" },
-            selecionada = abaSel,
-            modifier = Modifier.fillMaxWidth(),
-            // Aba sem fonte não é parada do D-pad: OK nela não fazia
-            // nada e parecia travado.
-            habilitadas = contagens.map { it > 0 },
-        ) { indice ->
-            if (contagens[indice] > 0) {
-                abaSel = indice
-                aberto = true
+    fun iniciarTeste() {
+        if (testando || fontes.isEmpty()) return
+        testando = true
+        testes = fontes.indices.associateWith { indice ->
+            if (indice < 4) "testando…" else "na fila"
+        }
+        temposTeste = emptyMap()
+        trabalhoTeste = escopo.launch {
+            try {
+                val inicios = mutableMapOf<Int, Long>()
+                testarFontesProgressivo(
+                    fontes, receitas, motorReceita,
+                    testar = { fonte ->
+                        val indice = fontes.indexOf(fonte)
+                        inicios[indice] = System.currentTimeMillis()
+                        testarFonte(fonte, receitas, motorReceita)
+                    },
+                ) { indice, resultado ->
+                    testes = testes + (indice to resultado)
+                    inicios[indice]?.let { inicio ->
+                        temposTeste = temposTeste +
+                            (indice to (System.currentTimeMillis() - inicio))
+                    }
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                testes = fontes.indices.associateWith { indice ->
+                    testes[indice]?.takeIf {
+                        it != "testando…" && it != "na fila"
+                    } ?: "Falhou"
+                }
+            } finally {
+                testando = false
             }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (titulo != null) {
             Row(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .background(NightCores.Painel, FormaPilula)
-                    .focoDpad(FormaPilula)
-                    .solicitarFocoSe(
-                        focoInicial || voltasFocoMenu > 0,
-                        chave = voltasFocoMenu,
-                    )
-                    .clickable(enabled = fontes.isNotEmpty()) { aberto = !aberto }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                fonteSelecionada?.let { Icones.doAstro(it.astro) }?.let { icone ->
-                    Icon(
-                        icone, contentDescription = null,
-                        tint = NightCores.Destaque, modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
                 Text(
-                    if (fonteSelecionada != null) {
-                        "Fonte ${selecionada + 1} · ${fonteSelecionada.astro}"
-                    } else {
-                        "Nenhuma fonte"
-                    },
+                    titulo,
                     color = NightCores.Texto,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    if (aberto) "▴" else "▾",
+                    "Testar",
                     color = NightCores.Destaque,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 16.sp,
+                    modifier = Modifier
+                        .focoDpad(FormaPilula)
+                        .clickable(enabled = !testando) { iniciarTeste() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
-            BotaoSecundario(
-                if (testando) "Testando…" else "Testar fontes",
-                habilitado = !testando && fontes.isNotEmpty(),
+        }
+        if (comAudio && !testando && testes.isEmpty()) {
+            TextoSecundario("Áudio")
+            // Abas da folha: "Dublado 2" sem parênteses, fonte que
+            // cabe — contagem nunca cortada.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(NightCores.Painel, FormaPilula)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                testando = true
-                aberto = true
-                // Resposta imediata em cada linha e resultado assim
-                // que cada fonte termina: nunca mudo esperando tudo.
-                // Quatro por vez (semáforo do teste): as primeiras
-                // testando, o resto na fila.
-                testes = fontes.indices.associateWith { indice ->
-                    if (indice < 4) "testando…" else "na fila"
-                }
-                temposTeste = emptyMap()
-                trabalhoTeste = escopo.launch {
-                    try {
-                        // Motor compartilhado: testar aquece o
-                        // cache do play (e o pré-resolvido serve aqui).
-                        // Tempo medido aqui, em volta do teste real.
-                        val inicios = mutableMapOf<Int, Long>()
-                        testarFontesProgressivo(
-                            fontes, receitas, motorReceita,
-                            testar = { fonte ->
-                                val indice = fontes.indexOf(fonte)
-                                inicios[indice] = System.currentTimeMillis()
-                                testarFonte(fonte, receitas, motorReceita)
-                            },
-                        ) { indice, resultado ->
-                            testes = testes + (indice to resultado)
-                            inicios[indice]?.let { inicio ->
-                                temposTeste = temposTeste +
-                                    (indice to (System.currentTimeMillis() - inicio))
+                abas.forEachIndexed { indice, (_, rotulo) ->
+                    val ativa = indice == abaSel
+                    val habilitada = contagens[indice] > 0
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 46.dp)
+                            .background(
+                                if (ativa) {
+                                    NightCores.Destaque
+                                } else {
+                                    androidx.compose.ui.graphics.Color
+                                        .Transparent
+                                },
+                                FormaPilula,
+                            )
+                            .focoDpad(
+                                FormaPilula,
+                                corFoco = if (ativa) {
+                                    NightCores.SobreDestaque
+                                } else {
+                                    NightCores.Destaque
+                                },
+                            )
+                            .clickable(enabled = habilitada) {
+                                abaSel = indice
                             }
-                        }
-                    } catch (e: Throwable) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        testes = fontes.indices.associateWith { indice ->
-                            testes[indice]?.takeIf {
-                                it != "testando…" && it != "na fila"
-                            } ?: "Falhou"
-                        }
-                    } finally {
-                        testando = false
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "$rotulo ${contagens[indice]}",
+                            color = when {
+                                ativa -> NightCores.SobreDestaque
+                                !habilitada -> NightCores.TextoSecundario
+                                    .copy(alpha = 0.45f)
+                                else -> NightCores.TextoSecundario
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
         }
         if (testando || testes.isNotEmpty()) {
+            // Folha "Testando fontes": progresso + linha por fonte.
             val concluidos = testes.values.count {
                 it != "testando…" && it != "na fila"
             }
             Column(
                 Modifier.fillMaxWidth()
                     .background(NightCores.Painel, FormaCard)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     if (testando) {
-                        "Testando $concluidos de ${fontes.size}"
+                        "Testando ${concluidos + 1} de ${fontes.size}"
                     } else {
                         "Teste concluído · $concluidos de ${fontes.size}"
                     },
                     color = NightCores.Texto,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                 )
                 Box(
                     Modifier.fillMaxWidth().height(5.dp)
@@ -298,131 +349,183 @@ internal fun SeletorFontes(
                             .background(NightCores.Destaque, FormaPilula),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val maisRapida = temposTeste
-                        .filter { testes[it.key] == "OK" }
-                        .minByOrNull { it.value }?.key
-                    if (maisRapida != null) {
-                        BotaoPrimario("Usar a mais rápida", Modifier.weight(1f)) {
-                            aoSelecionar(maisRapida)
-                            aberto = false
-                            voltasFocoMenu++
-                        }
-                    }
-                    if (testando) {
-                        BotaoSecundario("Cancelar", Modifier.weight(1f)) {
-                            trabalhoTeste?.cancel()
-                            testando = false
-                            testes = testes.mapValues { (_, valor) ->
-                                if (valor == "testando…" || valor == "na fila") {
-                                    "Cancelado"
-                                } else {
-                                    valor
-                                }
-                            }
+            }
+            fontes.indices.forEach { indice ->
+                val fonte = fontes[indice]
+                val resultado = testes[indice]
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(NightCores.Painel, FormaCard)
+                        .focoDpad()
+                        .clickable { aoSelecionar(indice) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        when (resultado) {
+                            "OK" -> Icones.Confirmar
+                            "Falhou" -> Icones.Fechar
+                            "na fila" -> Icones.Relogio
+                            else -> Icones.Atualizar
+                        },
+                        contentDescription = null,
+                        tint = when (resultado) {
+                            "OK" -> NightCores.Destaque
+                            "Falhou" -> NightCores.Erro
+                            else -> NightCores.TextoSecundario
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        fonte.astro,
+                        color = NightCores.Texto,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        when {
+                            resultado == "OK" &&
+                                temposTeste[indice] != null ->
+                                formatarSegundosTeste(temposTeste[indice]!!)
+                            resultado == "testando…" -> "testando…"
+                            else -> resultado.orEmpty()
+                        },
+                        color = when (resultado) {
+                            "OK" -> NightCores.Destaque
+                            "Falhou" -> NightCores.Erro
+                            else -> NightCores.TextoSecundario
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            if (maisRapida != null) {
+                BotaoPrimario(
+                    "Usar a mais rápida",
+                    Modifier.fillMaxWidth(),
+                    focoInicial = focoInicial && !testando,
+                    chaveFoco = "mais-rapida-$maisRapida",
+                ) { aoSelecionar(maisRapida) }
+            }
+            if (testando) {
+                BotaoSecundario("Cancelar", Modifier.fillMaxWidth()) {
+                    trabalhoTeste?.cancel()
+                    testando = false
+                    testes = testes.mapValues { (_, valor) ->
+                        if (valor == "testando…" || valor == "na fila") {
+                            "Cancelado"
+                        } else {
+                            valor
                         }
                     }
                 }
             }
-        }
-        if (aberto) {
-            if (indicesAba.isEmpty()) {
-                TextoSecundario("Nenhuma fonte neste áudio.")
-            }
-            indicesAba.forEach { indice ->
-                val fonte = fontes[indice]
-                // Nome numa linha só: os selos vão embaixo, nunca
-                // espremendo "Fonte 1 · Bellatrix" em várias linhas
-                // (print de o usuário em 2026-12-24).
-                val maisRapidaTeste = temposTeste
-                    .filter { testes[it.key] == "OK" }
-                    .minByOrNull { it.value }?.key
-                val selos = listOfNotNull(
-                    if (indice == maisRapidaTeste) "Melhor" else null,
-                    if (testes[indice] == "OK" && indice != maisRapidaTeste) {
-                        "OK"
+        } else {
+            if (indicesVisiveis.isEmpty()) {
+                TextoSecundario(
+                    if (comAudio) {
+                        "Nenhuma fonte neste áudio."
                     } else {
-                        null
-                    },
-                    if (indice == indicesAba.firstOrNull()) "Recomendada" else null,
-                    if (fonte.astro == astroLembrado) "Funcionou" else null,
-                    if (rotuloAtiva != null && indice == selecionada) {
-                        rotuloAtiva
-                    } else {
-                        null
+                        "Nenhuma fonte neste item."
                     },
                 )
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (indice == selecionada) {
-                                NightCores.Selecionado
+            }
+            indicesVisiveis.forEach { indice ->
+                val fonte = fontes[indice]
+                val ativa = indice == selecionada
+                val estadoDireita = when {
+                    rotuloAtiva != null && ativa -> rotuloAtiva
+                    indice == maisRapida -> "Melhor"
+                    fonte.astro == astroLembrado -> "Funcionou"
+                    indice == indicesVisiveis.firstOrNull() -> "Melhor"
+                    else -> "OK"
+                }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(NightCores.Painel, FormaCard)
+                        .then(
+                            if (ativa) {
+                                Modifier.border(
+                                    1.5.dp, NightCores.Destaque, FormaCard,
+                                )
                             } else {
-                                NightCores.Painel
+                                Modifier
                             },
-                            FormaCard,
                         )
                         .focoDpad()
-                        .clickable {
-                            aoSelecionar(indice)
-                            aberto = false
-                            voltasFocoMenu++
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icones.doAstro(fonte.astro)?.let { icone ->
-                            Icon(
-                                icone, contentDescription = null,
-                                tint = NightCores.Destaque, modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Text(
-                            "Fonte ${indice + 1} · ${fonte.astro}",
-                            color = NightCores.Texto,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                        .solicitarFocoSe(
+                            focoInicial && ativa,
+                            chave = "fonte-ativa-$indice",
                         )
-                        testes[indice]?.let { resultado ->
-                            Text(
-                                if (resultado == "OK" && temposTeste[indice] != null) {
-                                    formatarSegundosTeste(temposTeste[indice]!!)
-                                } else {
-                                    resultado
-                                },
-                                color = if (resultado == "OK" || resultado == "testando…") {
+                        .clickable { aoSelecionar(indice) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier.size(10.dp).clip(CircleShape)
+                            .background(
+                                if (ativa) {
                                     NightCores.Destaque
                                 } else {
                                     NightCores.TextoSecundario
                                 },
-                                fontWeight = FontWeight.SemiBold,
+                            ),
+                    )
+                    Icones.doAstro(fonte.astro)?.let { icone ->
+                        Icon(
+                            icone, contentDescription = null,
+                            tint = NightCores.Destaque,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (comAudio) {
+                                "Fonte ${indice + 1} · ${fonte.astro}"
+                            } else {
+                                fonte.astro
+                            },
+                            color = NightCores.Texto,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (comAudio && fonte.astro == astroLembrado) {
+                            Text(
+                                "Funcionou da última vez",
+                                color = NightCores.TextoSecundario,
                                 fontSize = 13.sp,
-                                maxLines = 1,
-                                softWrap = false,
                             )
                         }
                     }
-                    if (selos.isNotEmpty()) {
-                        Row(
-                            Modifier.padding(start = 28.dp, top = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            selos.forEach { Selo(it) }
-                        }
-                    }
+                    Text(
+                        estadoDireita,
+                        color = if (ativa || estadoDireita == "Melhor") {
+                            NightCores.Destaque
+                        } else {
+                            NightCores.TextoSecundario
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
-        }
-        if (fontes.isEmpty()) {
-            TextoSecundario("Nenhuma fonte neste item.")
+            if (titulo == null && fontes.isNotEmpty()) {
+                BotaoSecundario(
+                    "Testar fontes",
+                    Modifier.fillMaxWidth(),
+                ) { iniciarTeste() }
+            }
         }
     }
 }
@@ -442,7 +545,7 @@ fun DetalheCanal(
     val fontes = remember(canal, astroLembrado) { ordenarFontes(canal.fontes, astroLembrado) }
     var selecionada by remember(canal) { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(NightCores.Fundo)) {
-        TopoDetalhe(canal.categoria.ifBlank { "Canal" }, aoVoltar)
+        TopoDetalhe("", favorito, aoFavoritar, aoVoltar)
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -452,7 +555,7 @@ fun DetalheCanal(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    QuadradoLogo(canal.nome, canal.logo, tamanho = 110)
+                    QuadradoLogo(canal.nome, canal.logo, tamanho = 76)
                     Column {
                         Text(
                             canal.nome,
@@ -461,46 +564,26 @@ fun DetalheCanal(
                             fontWeight = FontWeight.Bold,
                         )
                         TextoSecundario(
-                            listOf(
-                                canal.categoria,
-                                "${fontes.size} fonte${if (fontes.size == 1) "" else "s"}",
-                                if (fontes.size > 1) "${fontes.size - 1} reserva" else null,
-                            ).filterNotNull().filter { it.isNotBlank() }
-                                .joinToString(" · "),
+                            "${fontes.size} fonte" +
+                                "${if (fontes.size == 1) "" else "s"}" +
+                                if (fontes.size > 1) {
+                                    " · ${fontes.size - 1} reserva"
+                                } else {
+                                    ""
+                                },
                         )
-                        if (favorito) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(Icones.CoracaoCheio, contentDescription = null,
-                                    tint = NightCores.Destaque,
-                                    modifier = Modifier.size(16.dp))
-                                Text("Favorito", color = NightCores.Destaque, fontSize = 14.sp)
-                            }
-                        }
                     }
                 }
             }
             item {
-                Row(
+                BotaoPrimario(
+                    "Assistir",
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    habilitado = fontes.isNotEmpty(),
+                    icone = Icones.Play,
+                    focoInicial = true,
                 ) {
-                    BotaoPrimario(
-                        "Assistir",
-                        Modifier.weight(1f),
-                        habilitado = fontes.isNotEmpty(),
-                        icone = Icones.Play,
-                        focoInicial = true,
-                    ) {
-                        aoAssistir(fontes, selecionada)
-                    }
-                    BotaoSecundario(
-                        if (favorito) "Favoritado" else "Favoritar",
-                        Modifier.weight(1f),
-                        icone = if (favorito) Icones.CoracaoCheio else Icones.Coracao,
-                    ) { aoFavoritar() }
+                    aoAssistir(fontes, selecionada)
                 }
             }
             // Agora (EPG real, quando casou): programa, barra e a seguir.
@@ -557,20 +640,16 @@ fun DetalheCanal(
                 }
             }
             item {
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 24.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextoSecundario("Fontes")
-                }
-            }
-            item {
                 Box(Modifier.padding(bottom = 24.dp)) {
-                SeletorFontes(
-                    fontes, selecionada, astroLembrado, receitas, motorReceita,
-                ) {
-                    selecionada = it
-                }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextoSecundario("Fontes")
+                        SeletorFontes(
+                            fontes, selecionada, astroLembrado, receitas,
+                            motorReceita, comAudio = false,
+                        ) {
+                            selecionada = it
+                        }
+                    }
                 }
             }
         }
@@ -681,7 +760,8 @@ fun DetalheVod(
                 Modifier
                     .width(110.dp)
                     .height(165.dp)
-                    .background(NightCores.LogoFundo, RoundedCornerShape(16.dp)),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(NightCores.LogoFundo),
                 contentAlignment = Alignment.Center,
             ) {
                 if (capa != null) {
@@ -745,8 +825,8 @@ fun DetalheVod(
                         ) { genero ->
                             Box(
                                 Modifier
-                                    .background(NightCores.Painel, FormaPilula)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    .border(1.dp, NightCores.Borda, FormaPilula)
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
                             ) {
                                 Text(
                                     genero, color = NightCores.Texto,
@@ -756,16 +836,29 @@ fun DetalheVod(
                         }
                     }
                 }
-                if (favorito) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(Icones.CoracaoCheio, contentDescription = null,
-                            tint = NightCores.Destaque, modifier = Modifier.size(16.dp))
-                        Text("Favorito", color = NightCores.Destaque, fontSize = 14.sp)
-                    }
-                }
+            }
+        }
+    }
+
+    @Composable
+    fun Acoes() {
+        BotaoPrimario(
+            if (posicaoRecenteMs > 0 && titulo.tipo == "filme") {
+                "Continuar"
+            } else {
+                "Assistir"
+            },
+            Modifier.fillMaxWidth(),
+            habilitado = fontesOrdenadas.isNotEmpty(),
+            icone = Icones.Play,
+            focoInicial = true,
+        ) {
+            if (fontesOrdenadas.isNotEmpty()) {
+                aoAssistir(
+                    fontesOrdenadas,
+                    fonteSel.coerceIn(0, fontesOrdenadas.size - 1),
+                    if (titulo.tipo == "serie") episodioSel else null,
+                )
             }
         }
     }
@@ -799,7 +892,26 @@ fun DetalheVod(
             if (carregando) {
                 TextoSecundario("Carregando fontes…")
             }
+            Acoes()
+            if (!carregando) {
+                SeletorFontes(
+                    fontesOrdenadas,
+                    fonteSel.coerceIn(
+                        0, (fontesOrdenadas.size - 1).coerceAtLeast(0),
+                    ),
+                    astroLembrado,
+                    receitas,
+                    motorReceita,
+                    audioPadrao = audioPadrao,
+                ) { fonteSel = it }
+            }
             if (titulo.tipo == "serie" && episodios.isNotEmpty()) {
+                Text(
+                    "Episódios",
+                    color = NightCores.Texto,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                )
                 val temporadas = episodios.map { it.temporada }.distinct().sorted()
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(temporadas) { temporada ->
@@ -832,26 +944,42 @@ fun DetalheVod(
                     val selecionadoEp = episodioSel == (temporadaSel to numero)
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(
-                                if (selecionadoEp) NightCores.Selecionado
-                                else NightCores.Painel,
-                                FormaCard,
+                            .background(NightCores.Painel, FormaCard)
+                            .then(
+                                if (selecionadoEp) {
+                                    Modifier.border(
+                                        1.5.dp, NightCores.Destaque, FormaCard,
+                                    )
+                                } else {
+                                    Modifier
+                                },
                             )
                             .focoDpad()
                             .clickable {
                                 episodioSel = temporadaSel to numero
                                 fonteSel = 0
                             }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Icon(
-                            if (fracao >= 0.95f) Icones.Confirmar else Icones.Play,
-                            contentDescription = null,
-                            tint = NightCores.Destaque,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        Box(
+                            Modifier.width(86.dp).height(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NightCores.Selecionado),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (fracao >= 0.95f) {
+                                    Icones.Confirmar
+                                } else {
+                                    Icones.Play
+                                },
+                                contentDescription = null,
+                                tint = NightCores.Destaque,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "$numero · Episódio $numero",
@@ -893,54 +1021,11 @@ fun DetalheVod(
                     }
                 }
             }
-            if (!carregando) {
-                SeletorFontes(
-                    fontesOrdenadas,
-                    fonteSel.coerceIn(0, (fontesOrdenadas.size - 1).coerceAtLeast(0)),
-                    astroLembrado,
-                    receitas,
-                    motorReceita,
-                    audioPadrao = audioPadrao,
-                ) { fonteSel = it }
-            }
-        }
-    }
-
-    @Composable
-    fun Acoes() {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            BotaoPrimario(
-                if (posicaoRecenteMs > 0 && titulo.tipo == "filme") {
-                    "Continuar"
-                } else {
-                    "Assistir"
-                },
-                Modifier.weight(1f),
-                habilitado = fontesOrdenadas.isNotEmpty(),
-                icone = Icones.Play,
-                focoInicial = true,
-            ) {
-                if (fontesOrdenadas.isNotEmpty()) {
-                    aoAssistir(
-                        fontesOrdenadas,
-                        fonteSel.coerceIn(0, fontesOrdenadas.size - 1),
-                        if (titulo.tipo == "serie") episodioSel else null,
-                    )
-                }
-            }
-            BotaoSecundario(
-                if (favorito) "Favoritado" else "Favoritar",
-                Modifier.weight(1f),
-                icone = if (favorito) Icones.CoracaoCheio else Icones.Coracao,
-            ) { aoFavoritar() }
         }
     }
 
     Column(Modifier.fillMaxSize().background(NightCores.Fundo)) {
-        TopoDetalhe(titulo.categoria, aoVoltar)
+        TopoDetalhe(titulo.categoria, favorito, aoFavoritar, aoVoltar)
         if (paisagem) {
             Row(
                 Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -951,7 +1036,6 @@ fun DetalheVod(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     CapaEInfo()
-                    Acoes()
                 }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxHeight().padding(bottom = 24.dp),
@@ -965,9 +1049,8 @@ fun DetalheVod(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item { CapaEInfo() }
-                item { Corpo() }
                 item {
-                    Box(Modifier.padding(bottom = 24.dp)) { Acoes() }
+                    Box(Modifier.padding(bottom = 24.dp)) { Corpo() }
                 }
             }
         }

@@ -61,6 +61,8 @@ import br.night.proto.R
 import br.night.proto.data.CarregadorEpg
 import br.night.proto.data.Estado
 import br.night.proto.data.FONTES_EPG_PADRAO
+import br.night.proto.data.AssetAtualizacao
+import br.night.proto.data.AtualizacaoApp
 import br.night.proto.data.Http
 import br.night.proto.data.ListaInfo
 import br.night.proto.data.LogoLoader
@@ -72,6 +74,7 @@ import br.night.proto.data.OPCOES_QUALIDADE
 import br.night.proto.data.RegistroErro
 import br.night.proto.data.ResultadoAtualizacao
 import br.night.proto.data.avaliarAtualizacao
+import br.night.proto.data.escolherAssetAtualizacao
 import br.night.proto.data.filtrarAjustes
 import br.night.proto.data.fontesEpgDoAjuste
 import br.night.proto.data.formatarMb
@@ -95,7 +98,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * Ajustes no layout que o o usuário mandou (2026-12-25): início com
+ * Ajustes no layout que o usuário mandou (2026-12-25): início com
  * busca e cartões de grupo com resumo real, e uma subpágina por
  * grupo (Reprodução, Listas, Guia (EPG), Armazenamento, Sobre).
  * Todo botão funciona e persiste; nenhum ajuste da tela antiga
@@ -1289,6 +1292,47 @@ internal fun TelaAjustes(
     fun ConteudoSobre() {
         var verificando by remember { mutableStateOf(false) }
         var resultadoAtualizacao by remember { mutableStateOf<String?>(null) }
+        // Versão nova com APK desta arquitetura: botão de baixar.
+        var assetNovo by remember {
+            mutableStateOf<AssetAtualizacao?>(null)
+        }
+        var baixando by remember { mutableStateOf(false) }
+        var progressoDownload by remember { mutableIntStateOf(0) }
+        var erroDownload by remember { mutableStateOf<String?>(null) }
+        var faltaPermissao by remember { mutableStateOf(false) }
+
+        fun baixarEInstalar() {
+            val asset = assetNovo ?: return
+            if (!AtualizacaoApp.podeInstalar(contexto)) {
+                // Explica e oferece o caminho; não trava a tela.
+                faltaPermissao = true
+                return
+            }
+            faltaPermissao = false
+            erroDownload = null
+            baixando = true
+            progressoDownload = 0
+            escopo.launch {
+                val arquivo = withContext(Dispatchers.IO) {
+                    runCatching {
+                        AtualizacaoApp.baixar(contexto, asset) { pct ->
+                            escopo.launch { progressoDownload = pct }
+                        }
+                    }
+                }
+                baixando = false
+                arquivo.onSuccess { apk ->
+                    if (!AtualizacaoApp.abrirInstalador(contexto, apk)) {
+                        erroDownload = "Baixei, mas não consegui " +
+                            "abrir o instalador. Tente de novo."
+                    }
+                }.onFailure {
+                    erroDownload = "Não consegui baixar: " +
+                        (it.message ?: "falha de rede") +
+                        ". Confira a internet e tente de novo."
+                }
+            }
+        }
         var ultimoErro by remember {
             mutableStateOf(RegistroErro.ler(contexto))
         }
@@ -1350,6 +1394,7 @@ internal fun TelaAjustes(
                             .clickable(enabled = !verificando) {
                                 verificando = true
                                 resultadoAtualizacao = null
+                                assetNovo = null
                                 escopo.launch {
                                     val resultado = withContext(
                                         Dispatchers.IO,
@@ -1369,15 +1414,49 @@ internal fun TelaAjustes(
                                                 ),
                                                 timeoutMs = 15_000,
                                             )
-                                            val tag = runCatching {
+                                            val json = runCatching {
                                                 JSONObject(resposta.corpo)
-                                                    .optString("tag_name")
-                                                    .takeIf { it.isNotBlank() }
                                             }.getOrNull()
+                                            val tag = json
+                                                ?.optString("tag_name")
+                                                ?.takeIf { it.isNotBlank() }
+                                            val assets = buildList {
+                                                val lista = json
+                                                    ?.optJSONArray("assets")
+                                                if (lista != null) {
+                                                    for (i in 0 until
+                                                        lista.length()) {
+                                                        val item = lista
+                                                            .optJSONObject(i)
+                                                            ?: continue
+                                                        add(
+                                                            AssetAtualizacao(
+                                                                nome = item
+                                                                    .optString(
+                                                                        "name",
+                                                                    ),
+                                                                endereco = item
+                                                                    .optString(
+                                                                        "browser_download_url",
+                                                                    ),
+                                                                tamanhoBytes =
+                                                                    item.optLong(
+                                                                        "size",
+                                                                    ),
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             avaliarAtualizacao(
                                                 versaoReal,
                                                 resposta.status,
                                                 tag,
+                                                escolherAssetAtualizacao(
+                                                    assets,
+                                                    AtualizacaoApp
+                                                        .abisAparelho(),
+                                                ),
                                             )
                                         }.getOrElse {
                                             // Falha de rede vira aviso,
@@ -1394,6 +1473,12 @@ internal fun TelaAjustes(
                                     resultadoAtualizacao = textoAtualizacao(
                                         resultado, versaoReal,
                                     )
+                                    assetNovo =
+                                        (resultado as?
+                                            ResultadoAtualizacao.NovaVersao)
+                                            ?.asset
+                                    erroDownload = null
+                                    faltaPermissao = false
                                 }
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1420,6 +1505,100 @@ internal fun TelaAjustes(
                         Text(
                             texto,
                             color = NightCores.Destaque,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                    if (assetNovo != null && !baixando) {
+                        BotaoPrimario(
+                            if (erroDownload != null) {
+                                "Tentar baixar de novo"
+                            } else {
+                                "Baixar e atualizar"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            focoInicial = true,
+                            chaveFoco = assetNovo?.nome,
+                        ) { baixarEInstalar() }
+                    }
+                    if (baixando) {
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                if (progressoDownload >= 0) {
+                                    "Baixando atualização… " +
+                                        "$progressoDownload%"
+                                } else {
+                                    "Baixando atualização…"
+                                },
+                                color = NightCores.Texto,
+                                fontSize = 15.sp,
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(FormaPilula)
+                                    .background(NightCores.Painel),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(
+                                            if (progressoDownload >= 0) {
+                                                progressoDownload / 100f
+                                            } else {
+                                                0.15f
+                                            },
+                                        )
+                                        .fillMaxHeight()
+                                        .background(NightCores.Destaque),
+                                )
+                            }
+                        }
+                    }
+                    if (faltaPermissao) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(NightCores.Painel, FormaCard)
+                                .padding(16.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Para atualizar pelo próprio app, o " +
+                                    "Android pede permitir que o " +
+                                    "Night Air instale aplicativos. " +
+                                    "É uma vez só; depois toque em " +
+                                    "Baixar e atualizar de novo.",
+                                color = NightCores.Texto,
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                            )
+                            BotaoPrimario(
+                                "Permitir instalar",
+                                modifier = Modifier.fillMaxWidth(),
+                                focoInicial = true,
+                                chaveFoco = "permissao-instalar",
+                            ) {
+                                if (!AtualizacaoApp
+                                        .abrirPermissaoInstalar(contexto)
+                                ) {
+                                    erroDownload = "Não consegui " +
+                                        "abrir o ajuste. Vá em " +
+                                        "Ajustes do aparelho, " +
+                                        "Aplicativos, Night Air, " +
+                                        "Instalar apps desconhecidos."
+                                }
+                            }
+                        }
+                    }
+                    erroDownload?.let { erro ->
+                        Text(
+                            erro,
+                            color = NightCores.Erro,
                             fontSize = 14.sp,
                             lineHeight = 19.sp,
                         )
