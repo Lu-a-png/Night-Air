@@ -72,5 +72,6 @@ app/src/test/           testes unitários
 
 ## Licença
 
-A definir pelo mantenedor. O repositório já traz um arquivo `LICENSE`;
-confira-o antes de reutilizar o código.
+Este projeto é distribuído sob a **GNU Affero General Public License
+v3.0 (AGPL-3.0)**. Veja o arquivo [LICENSE](LICENSE) para o texto
+completo.
