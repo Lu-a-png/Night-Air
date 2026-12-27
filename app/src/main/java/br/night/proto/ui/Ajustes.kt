@@ -3,6 +3,7 @@ package br.night.proto.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,11 @@ import br.night.proto.data.resumoArmazenamento
 import br.night.proto.data.resumoGuia
 import br.night.proto.data.resumoListas
 import br.night.proto.data.resumoReproducao
+import br.night.proto.data.ArmazemResolvedores
+import br.night.proto.data.EstadoFonteResolvedor
+import br.night.proto.data.Receita
+import br.night.proto.data.resolverEnderecoResolvedores
+import br.night.proto.data.resumoResolvedores
 import br.night.proto.data.tempoRelativo
 import br.night.proto.data.textoAtualizacao
 import br.night.proto.data.urlFonteEpgValida
@@ -111,6 +117,11 @@ import org.json.JSONObject
 @Composable
 internal fun TelaAjustes(
     estado: Estado,
+    /** Guarda das receitas baixadas (tela Resolvedores). */
+    armazemResolvedores: ArmazemResolvedores,
+    receitasEmbutidas: Map<String, Receita>,
+    /** Receita baixada/restaurada mudou: pai remescla o mapa. */
+    aoReceitasMudaram: () -> Unit,
     progressoLista: Map<String, String>,
     erroLista: Map<String, String>,
     fontesEpgEstado: List<CarregadorEpg.EstadoFonteEpg>,
@@ -162,7 +173,7 @@ internal fun TelaAjustes(
         if (subpagina == null) busca = ""
         if (grupo in listOf(
                 "Reprodução", "Listas", "Guia (EPG)",
-                "Armazenamento", "Sobre",
+                "Armazenamento", "Resolvedores", "Sobre",
             )
         ) {
             grupoFoco = grupo
@@ -226,6 +237,19 @@ internal fun TelaAjustes(
         }
     }
     val agoraMs = remember(subpagina) { System.currentTimeMillis() }
+    // Resumo real do grupo Resolvedores (total x baixadas em
+    // vigor), relido ao voltar para o início dos Ajustes.
+    var totalFontesResolvedores by remember { mutableIntStateOf(0) }
+    var baixadasResolvedores by remember { mutableIntStateOf(0) }
+    LaunchedEffect(versaoFocoInicio, subpagina) {
+        val fontes = withContext(Dispatchers.IO) {
+            runCatching {
+                armazemResolvedores.estadoFontes(receitasEmbutidas)
+            }.getOrDefault(emptyList())
+        }
+        totalFontesResolvedores = fontes.size
+        baixadasResolvedores = fontes.count { it.baixada }
+    }
     val fontesEpg = fontesEpgDoAjuste(ajustes.fontesEpg)
 
     // Abrir a subpágina Guia sem estado das fontes: pede a carga
@@ -489,6 +513,12 @@ internal fun TelaAjustes(
             Triple(
                 "Armazenamento", Icones.Armazenamento,
                 resumoArmazenamento(cacheBytes),
+            ),
+            Triple(
+                "Resolvedores", Icones.Fonte,
+                resumoResolvedores(
+                    totalFontesResolvedores, baixadasResolvedores,
+                ),
             ),
             Triple("Sobre", Icones.Detalhes, versaoCurta(versaoReal)),
         )
@@ -1347,6 +1377,349 @@ internal fun TelaAjustes(
     }
 
 
+    /**
+     * Resolvedores baixáveis, no mockup aprovado (2026-12-27):
+     * subtítulo, cartão do endereço com "Atualizar agora" /
+     * "Restaurar do app" lado a lado e linha de status, seção
+     * com a contagem real das fontes, cartão por astro (ícone
+     * próprio, versão + origem, estado à direita; recém-baixado
+     * com selo NOVO e borda amarela; motor maior com aviso
+     * laranja) e rodapé da rede de segurança. Foco do controle
+     * nasce no "Atualizar agora"; em pé (393×873), deitado
+     * (873×393) e no projetor (640×360) a lista rola e a ação
+     * principal fica no topo, sem apertar os cartões.
+     */
+    @Composable
+    fun ConteudoResolvedores() {
+        var fontes by remember {
+            mutableStateOf<List<EstadoFonteResolvedor>>(emptyList())
+        }
+        var atualizando by remember { mutableStateOf(false) }
+        var resultado by remember { mutableStateOf<String?>(null) }
+        var resultadoErro by remember { mutableStateOf(false) }
+        var textoEndereco by remember(subpagina) {
+            mutableStateOf(ajustes.enderecoResolvedores)
+        }
+
+        fun recarregarFontes() {
+            escopo.launch {
+                fontes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        armazemResolvedores.estadoFontes(receitasEmbutidas)
+                    }.getOrDefault(emptyList())
+                }
+            }
+        }
+
+        LaunchedEffect(subpagina) {
+            val (lista, ultimo) = withContext(Dispatchers.IO) {
+                val lista = runCatching {
+                    armazemResolvedores.estadoFontes(receitasEmbutidas)
+                }.getOrDefault(emptyList())
+                val ultimo = runCatching {
+                    armazemResolvedores.ultimoResultado()
+                }.getOrNull()
+                // Visto nesta abertura: selo NOVO some na próxima,
+                // a lista já carregada mantém o selo agora.
+                runCatching { armazemResolvedores.marcarVistos() }
+                lista to ultimo
+            }
+            fontes = lista
+            resultado = ultimo
+            resultadoErro = ultimo?.contains("Não consegui") == true
+        }
+
+        fun atualizarAgora() {
+            if (atualizando) return
+            // Campo editado vale já nesta atualização (e fica salvo).
+            val digitado = textoEndereco.trim()
+            if (digitado != ajustes.enderecoResolvedores) {
+                ajustes.enderecoResolvedores = digitado
+                salvar()
+            }
+            atualizando = true
+            resultado = null
+            resultadoErro = false
+            escopo.launch {
+                val (resumo, erro) = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val padrao = resolverEnderecoResolvedores(
+                            declaradoNaLista = null,
+                            baseLista = "",
+                            padraoConfigurado = digitado,
+                        )
+                        val resultados = mutableListOf<String>()
+                        var houveErro = false
+                        if (padrao != null) {
+                            val r = armazemResolvedores
+                                .atualizar("padrao", padrao)
+                            resultados += r.resumo()
+                            if (r.erro != null) houveErro = true
+                        }
+                        // Listas que declararam endereço próprio
+                        // também conferem aqui, sem sync de lista.
+                        for ((origem, endereco) in
+                            armazemResolvedores.enderecosConhecidos()) {
+                            if (origem != "padrao") {
+                                val r = armazemResolvedores
+                                    .atualizar(origem, endereco)
+                                resultados += r.resumo()
+                                if (r.erro != null) houveErro = true
+                            }
+                        }
+                        if (resultados.isEmpty()) {
+                            ("Nenhum endereço de resolvedores configurado. " +
+                                "As fontes do aplicativo continuam valendo.") to false
+                        } else {
+                            resultados.distinct()
+                                .joinToString(" ") to houveErro
+                        }
+                    }.getOrElse {
+                        ("Não consegui conferir os resolvedores agora. " +
+                            "As fontes atuais continuam valendo.") to true
+                    }
+                }
+                resultado = resumo
+                resultadoErro = erro
+                atualizando = false
+                aoReceitasMudaram()
+                recarregarFontes()
+            }
+        }
+
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 96.dp),
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CabecalhoSubpagina("Resolvedores")
+                    Ajuda(
+                        "Atualizam sem compilar o aplicativo. " +
+                            "Baixa só o que mudou.",
+                    )
+                }
+            }
+            item {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(NightCores.Painel, FormaCard)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "ENDEREÇO DOS RESOLVEDORES",
+                        color = NightCores.TextoSecundario,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    OutlinedTextField(
+                        value = textoEndereco,
+                        onValueChange = { textoEndereco = it },
+                        label = { Text("Endereço do índice") },
+                        placeholder = { Text("https://…") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { controladorTeclado?.hide() },
+                        ),
+                        // Sem foco inicial: abrir a tela nunca abre
+                        // o teclado sozinho no projetor.
+                        modifier = Modifier.fillMaxWidth()
+                            .esconderTecladoAoPerderFoco(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BotaoPrimario(
+                            if (atualizando) {
+                                "Atualizando…"
+                            } else {
+                                "Atualizar agora"
+                            },
+                            Modifier.weight(1f),
+                            habilitado = !atualizando,
+                            icone = Icones.Atualizar,
+                            focoInicial = true,
+                        ) { atualizarAgora() }
+                        BotaoSecundario(
+                            "Restaurar do app",
+                            Modifier.weight(1f),
+                            habilitado = !atualizando,
+                        ) { confirmacao = "restaurarResolvedores" }
+                    }
+                    resultado?.let { texto ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                if (resultadoErro) {
+                                    Icones.Fechar
+                                } else {
+                                    Icones.Confirmar
+                                },
+                                contentDescription = null,
+                                tint = if (resultadoErro) CorErro else CorOk,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                texto,
+                                color = if (resultadoErro) CorErro else CorOk,
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
+                    Ajuda(
+                        "Endereço próprio, separado das listas. Vazio = " +
+                            "só as receitas do aplicativo. Uma lista " +
+                            "pode declarar o endereço dela e ele vale " +
+                            "só para ela.",
+                    )
+                }
+            }
+            if (confirmacao == "restaurarResolvedores") {
+                item {
+                    ConfirmacaoInline(
+                        pergunta = "Voltar para os resolvedores do " +
+                            "aplicativo? As receitas baixadas saem e " +
+                            "as embutidas voltam a valer.",
+                        rotuloConfirmar = "Restaurar",
+                    ) {
+                        confirmacao = null
+                        escopo.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    armazemResolvedores
+                                        .restaurar(receitasEmbutidas)
+                                }
+                            }
+                            resultado =
+                                "Resolvedores restaurados para os do aplicativo."
+                            resultadoErro = false
+                            aoReceitasMudaram()
+                            recarregarFontes()
+                        }
+                    }
+                }
+            }
+            item {
+                Text(
+                    "${fontes.size} FONTES · VERSÃO DE CADA UMA",
+                    color = NightCores.TextoSecundario,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            items(fontes, key = { it.esquema }) { fonte ->
+                val comAviso = fonte.aviso != null
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .background(NightCores.Painel, FormaCard)
+                        .then(
+                            if (fonte.novo) {
+                                Modifier.border(
+                                    1.dp, NightCores.Destaque, FormaCard,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        Icones.doAstro(fonte.astro) ?: Icones.Fonte,
+                        contentDescription = null,
+                        tint = NightCores.Destaque,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                fonte.astro,
+                                color = NightCores.Texto,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (fonte.novo) {
+                                Box(
+                                    Modifier
+                                        .background(
+                                            NightCores.Destaque, FormaPilula,
+                                        )
+                                        .padding(
+                                            horizontal = 8.dp, vertical = 2.dp,
+                                        ),
+                                ) {
+                                    Text(
+                                        "NOVO",
+                                        color = NightCores.SobreDestaque,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        if (comAviso) {
+                            Text(
+                                fonte.aviso!!,
+                                color = CorAviso,
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                            )
+                        } else {
+                            Text(
+                                if (fonte.baixada) {
+                                    "versão ${fonte.versaoAtual} · baixado"
+                                } else {
+                                    "versão ${fonte.versaoAtual} · do aplicativo"
+                                },
+                                color = NightCores.TextoSecundario,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                    Text(
+                        when {
+                            comAviso -> "aviso"
+                            fonte.baixada -> "OK"
+                            else -> "embutido"
+                        },
+                        color = when {
+                            comAviso -> CorAviso
+                            fonte.baixada -> CorOk
+                            else -> NightCores.TextoSecundario
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            item {
+                Ajuda(
+                    "Rede de segurança: receita baixada só substitui " +
+                        "a do aplicativo com versão maior, depois de " +
+                        "conferir o arquivo inteiro. A anterior fica " +
+                        "guardada em reserva e \"Restaurar do app\" " +
+                        "volta aos resolvedores do aplicativo na hora.",
+                )
+            }
+        }
+    }
+
     @Composable
     fun ConteudoSobre() {
         var verificando by remember { mutableStateOf(false) }
@@ -1794,6 +2167,7 @@ internal fun TelaAjustes(
                 "Listas" -> ConteudoListas()
                 "Guia (EPG)" -> ConteudoGuia()
                 "Armazenamento" -> ConteudoArmazenamento()
+                "Resolvedores" -> ConteudoResolvedores()
                 "Sobre" -> ConteudoSobre()
                 "Licenças" -> ConteudoLicencas()
                 else -> ConteudoInicio()
@@ -1804,3 +2178,9 @@ internal fun TelaAjustes(
 
 /** Vermelho de falha (fonte EPG, erro de lista) no tema escuro. */
 private val CorErro = Color(0xFFFF7A7A)
+
+/** Verde de estado OK (resolvedor baixado em vigor). */
+private val CorOk = Color(0xFF7BE495)
+
+/** Laranja de aviso (receita pede aplicativo mais novo). */
+private val CorAviso = Color(0xFFFFB74D)

@@ -45,6 +45,15 @@ data class ItemSalvo(
     var duracaoMs: Long = 0,
 )
 
+/**
+ * Endereço padrão dos resolvedores baixáveis (Pages separado das
+ * listas, decisão de 2026-12-27). Na cópia local dele já vem o
+ * endereço dele; na cópia pública vai vazio e quem instala digita
+ * o seu em Ajustes > Resolvedores — nenhum endereço dele no repo
+ * público, mesmo padrão das listas pré-configuradas.
+ */
+const val ENDERECO_RESOLVEDORES_PADRAO = ""
+
 class Ajustes(
     trocaAutomatica: Boolean = true,
     retomarUltimo: Boolean = true,
@@ -76,6 +85,9 @@ class Ajustes(
     estiloPlayer: String = "Imersivo",
     /** Gestos do estilo C (brilho/volume/toque duplo). */
     gestosPlayer: Boolean = true,
+    /** Endereço do índice de resolvedores (editável nos Ajustes;
+     *  vazio = só as receitas do aplicativo, sem baixar nada). */
+    enderecoResolvedores: String = ENDERECO_RESOLVEDORES_PADRAO,
 ) {
     // Observáveis: ligar/desligar reflete na barra e na tela na hora.
     var trocaAutomatica by mutableStateOf(trocaAutomatica)
@@ -95,6 +107,7 @@ class Ajustes(
     var fontesEpg by mutableStateOf(fontesEpg)
     var estiloPlayer by mutableStateOf(estiloPlayer)
     var gestosPlayer by mutableStateOf(gestosPlayer)
+    var enderecoResolvedores by mutableStateOf(enderecoResolvedores)
 }
 
 /**
@@ -227,6 +240,7 @@ class Estado(
                 put("ordenacao", ajustes.ordenacao)
                 put("janelaFlutuante", ajustes.janelaFlutuante)
                 put("fontesEpg", ajustes.fontesEpg)
+                put("enderecoResolvedores", ajustes.enderecoResolvedores)
             })
             raiz.put("ultimoCanal", ultimoCanalChave ?: JSONObject.NULL)
             val tmp = File(arquivo.path + ".tmp")
@@ -322,6 +336,14 @@ fun lerAjustesJson(o: JSONObject): Ajustes = Ajustes(
         ?.takeIf {
             fontesEpgDoAjuste(it) != FONTES_EPG_PADRAO_ANTIGO
         } ?: FONTES_EPG_PADRAO.joinToString("\n"),
+    // Campo novo: estado antigo sem a chave cai no padrão da
+    // cópia; quem apagou o campo de propósito (vazio gravado)
+    // continua sem endereço — não ressuscita o padrão.
+    enderecoResolvedores = if (o.has("enderecoResolvedores")) {
+        o.optString("enderecoResolvedores")
+    } else {
+        ENDERECO_RESOLVEDORES_PADRAO
+    },
 )
 
 /** Favoritos/recentes antigos: item quebrado é pulado, o resto fica. */

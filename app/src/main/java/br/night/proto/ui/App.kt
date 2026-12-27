@@ -79,6 +79,9 @@ import br.night.proto.data.erroValidoParaRecuperacao
 import br.night.proto.data.textoRecuperacao
 import br.night.proto.data.listaVencida
 import br.night.proto.data.Receita
+import br.night.proto.data.ArmazemResolvedores
+import br.night.proto.data.Importador
+import br.night.proto.data.resolverEnderecoResolvedores
 import br.night.proto.data.ResultadoImportacao
 import br.night.proto.data.TituloVod
 import br.night.proto.data.chaveItem
@@ -202,8 +205,40 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             return@MaterialTheme
         }
         val escopo = rememberCoroutineScope()
-        val receitas = remember(tentativa) {
+        // Receitas embutidas são o piso; as baixadas (Pages de
+        // resolvedores) só substituem com versão maior. O mapa em
+        // vigor é estado: sync/abertura/play sob demanda trocam
+        // sem reiniciar o aplicativo.
+        val receitasEmbutidas = remember(tentativa) {
             runCatching { carregarReceitas(contexto) }.getOrElse { emptyMap() }
+        }
+        val armazemResolvedores = remember {
+            ArmazemResolvedores(
+                java.io.File(contexto.filesDir, "resolvedores"),
+            )
+        }
+        var receitas by remember(tentativa) {
+            mutableStateOf(
+                runCatching { armazemResolvedores.mesclar(receitasEmbutidas) }
+                    .getOrElse { receitasEmbutidas },
+            )
+        }
+        fun recarregarReceitas() {
+            receitas = runCatching {
+                armazemResolvedores.mesclar(receitasEmbutidas)
+            }.getOrElse { receitasEmbutidas }
+        }
+        // Play sob demanda: esquema sem receita busca nos endereços
+        // conhecidos, baixa, instala e devolve o mapa novo; falhar
+        // devolve o mapa como estava (cai para a próxima fonte).
+        suspend fun garantirReceita(esquema: String): Map<String, Receita> {
+            val novo = withContext(Dispatchers.IO) {
+                runCatching {
+                    armazemResolvedores.garantirReceita(esquema, receitasEmbutidas)
+                }.getOrElse { receitas }
+            }
+            receitas = novo
+            return novo
         }
         // Motor único compartilhado: o cache de resolução atravessa
         // detalhe (pré-resolver) -> Testar fontes -> play. O cache de
@@ -400,6 +435,30 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         }
                         lista.contagem = contagens.joinToString(" · ")
                         lista.importadoEm = System.currentTimeMillis()
+                        // Resolvedores desacoplados da lista: a linha
+                        // `resolvedores:` dela sobrescreve o padrão
+                        // dos Ajustes só para esta lista; sem linha,
+                        // confere o padrão. Falhar aqui nunca derruba
+                        // a importação que já deu certo.
+                        runCatching {
+                            val endereco = resolverEnderecoResolvedores(
+                                declaradoNaLista = indice.resolvedores,
+                                baseLista = Importador.normalizarBase(lista.link),
+                                padraoConfigurado =
+                                    estado.ajustes.enderecoResolvedores,
+                            )
+                            if (endereco != null) {
+                                armazemResolvedores.atualizar(
+                                    origem = if (indice.resolvedores != null) {
+                                        lista.id
+                                    } else {
+                                        "padrao"
+                                    },
+                                    enderecoIndice = endereco,
+                                )
+                            }
+                        }
+                        withContext(Dispatchers.Main) { recarregarReceitas() }
                     }
                 }
                 progressoLista.value = progressoLista.value - lista.id
@@ -430,6 +489,32 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             }.getOrNull()
             if (cache != null) canais = cache
             if (modoSeguro) return@LaunchedEffect
+            // Resolvedores na abertura, desacoplado do sync das
+            // listas: confere o endereço padrão e os já conhecidos
+            // (listas que declararam o seu) em segundo plano, baixa
+            // só o mudado e nunca trava a abertura se falhar.
+            escopo.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val padrao = resolverEnderecoResolvedores(
+                            declaradoNaLista = null,
+                            baseLista = "",
+                            padraoConfigurado =
+                                estado.ajustes.enderecoResolvedores,
+                        )
+                        if (padrao != null) {
+                            armazemResolvedores.atualizar("padrao", padrao)
+                        }
+                        for ((origem, endereco) in
+                            armazemResolvedores.enderecosConhecidos()) {
+                            if (origem != "padrao") {
+                                armazemResolvedores.atualizar(origem, endereco)
+                            }
+                        }
+                    }
+                }
+                recarregarReceitas()
+            }
             // Primeira abertura: importa as listas padrão (canais, depois
             // filmes/séries com filmes navegáveis primeiro).
             val listaCanais = estado.listas.firstOrNull { it.tipo == "canais" }
@@ -533,6 +618,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                 PlayerScreen(
                     pedido = pedidoAtual,
                     receitas = receitas,
+                    aoBuscarReceita = { esquema -> garantirReceita(esquema) },
                     motorReceita = motorReceita,
                     ajustes = estado.ajustes,
                     favorito = estado.ehFavorito(
@@ -869,6 +955,9 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                 )
                 else -> TelaAjustes(
                     estado = estado,
+                    armazemResolvedores = armazemResolvedores,
+                    receitasEmbutidas = receitasEmbutidas,
+                    aoReceitasMudaram = { recarregarReceitas() },
                     progressoLista = progressoLista.value,
                     erroLista = erroLista.value,
                     fontesEpgEstado = fontesEpgEstado,

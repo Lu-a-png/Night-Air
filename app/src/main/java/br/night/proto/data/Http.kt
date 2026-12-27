@@ -104,7 +104,20 @@ object Http {
         cabecalhos: Map<String, String> = emptyMap(),
         timeoutMs: Int = 15_000,
         cancelamento: CancelamentoReceita? = null,
-    ): String {
+    ): String = String(
+        getBytes(endereco, cabecalhos, timeoutMs, cancelamento),
+        Charsets.UTF_8,
+    )
+
+    /** Bytes crus com o mesmo teto/timeout do getText: receita
+     *  baixada confere sha256 do arquivo como veio, sem passar
+     *  por texto (BOM/encoding mudaria o hash). */
+    fun getBytes(
+        endereco: String,
+        cabecalhos: Map<String, String> = emptyMap(),
+        timeoutMs: Int = 15_000,
+        cancelamento: CancelamentoReceita? = null,
+    ): ByteArray {
         val inicio = System.currentTimeMillis()
         val conn = abrir(endereco, cabecalhos, timeoutMs)
         cancelamento?.registrar(conn)
@@ -130,7 +143,7 @@ object Http {
             if (bytes.size > MAX_TEXTO_BYTES) {
                 throw IOException("resposta grande demais para receita")
             }
-            return String(bytes, Charsets.UTF_8)
+            return bytes
         } finally {
             cancelamento?.desregistrar(conn)
             conn.disconnect()

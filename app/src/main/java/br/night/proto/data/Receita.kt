@@ -75,6 +75,11 @@ data class Receita(
      *  quando a extensão do endereço final não diz (ex.: HLS
      *  disfarçado). Manda sobre o manifesto da lista e a extensão. */
     val manifesto: String? = null,
+    /** Versão mínima do motor que entende esta receita. Receita
+     *  baixada que exige motor mais novo que o do aplicativo não
+     *  entra: a anterior fica e a tela avisa para atualizar o
+     *  aplicativo — nunca quebra a fonte. Ausente = 1. */
+    val motorMinimo: Int = 1,
 ) {
     /**
      * Teto total da resolução: o declarado na receita, nunca abaixo do
@@ -102,6 +107,11 @@ data class Receita(
     }
 
     companion object {
+        /** Versão do motor de receitas deste aplicativo. Sobe só
+         *  quando o motor ganha recurso novo que receita futura
+         *  pode declarar em `motorMinimo`. */
+        const val VERSAO_MOTOR = 1
+
         /** Piso do teto de resolução de qualquer receita. */
         const val TETO_PADRAO_MS = 20_000
 
@@ -167,6 +177,7 @@ data class Receita(
                 aoVivo = raiz.optBoolean("aoVivo", false),
                 manifesto = raiz.optString("manifesto")
                     .takeIf { it.isNotBlank() }?.trim()?.lowercase(),
+                motorMinimo = raiz.optInt("motorMinimo", 1).coerceAtLeast(1),
             )
             // Modelo simples tem que apontar para domínio declarado já no parse.
             for (modelo in receita.modelosSimples.ifEmpty {

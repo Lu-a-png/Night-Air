@@ -181,6 +181,10 @@ data class PedidoPlay(
 fun PlayerScreen(
     pedido: PedidoPlay,
     receitas: Map<String, Receita>,
+    /** Play sob demanda: esquema sem receita no aparelho busca,
+     *  baixa e instala pelo endereço de resolvedores; devolve o
+     *  mapa em vigor (igual ao atual se não conseguiu). */
+    aoBuscarReceita: suspend (String) -> Map<String, Receita> = { receitas },
     motorReceita: MotorReceita,
     ajustes: Ajustes,
     favorito: Boolean,
@@ -740,14 +744,23 @@ fun PlayerScreen(
         resolvida = null
         val atual = fonte ?: return@LaunchedEffect
         estado = "tentando…"
+        // Sob demanda: esquema sem receita no aparelho busca no
+        // índice de resolvedores, baixa, instala e toca; falhar
+        // cai para a próxima fonte como hoje (falhar/ciclo).
+        var mapa = receitas
+        if (!atual.direta && mapa[atual.esquema] == null) {
+            mapa = runCatching { aoBuscarReceita(atual.esquema) }
+                .getOrElse { receitas }
+        }
+        val mapaFinal = mapa
         val resultado = withContext(Dispatchers.IO) {
-            runCatching { resolverFonte(atual, receitas, motorReceita) }
+            runCatching { resolverFonte(atual, mapaFinal, motorReceita) }
         }
         resultado.onSuccess { resolvida = indiceFonte to it }
             .onFailure {
                 falhar(
                     "não consegui abrir a fonte ${atual.astro}",
-                    semReceita = !atual.direta && receitas[atual.esquema] == null,
+                    semReceita = !atual.direta && mapaFinal[atual.esquema] == null,
                     falhaResolucao = true,
                 )
             }
@@ -795,8 +808,11 @@ fun PlayerScreen(
     // Vigia do play: nunca ficar preto sem aviso. Teto por fonte:
     // receita lenta (Castor resolve em 15-25s, teto de 45s) ganha o
     // tempo dela + abertura; as demais seguem nos 25s de sempre.
-    LaunchedEffect(indiceFonte, motor, resolvida) {
-        delay(br.night.proto.data.tetoPlayFonteMs(fonte, receitas))
+    // Teto como chave: receita baixada sob demanda com teto maior
+    // reinicia o vigia com o tempo dela, sem cortar a resolução.
+    val tetoVigiaMs = br.night.proto.data.tetoPlayFonteMs(fonte, receitas)
+    LaunchedEffect(indiceFonte, motor, resolvida, tetoVigiaMs) {
+        delay(tetoVigiaMs)
         if (estado != "tocando" && estado != "terminou" && !pausado) {
             falhar("a fonte demorou demais para abrir")
         }

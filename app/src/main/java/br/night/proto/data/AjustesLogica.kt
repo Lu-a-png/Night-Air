@@ -12,7 +12,8 @@ import java.util.Locale
 
 /** Grupos da tela inicial de Ajustes, na ordem da imagem dele. */
 val GRUPOS_AJUSTES: List<String> = listOf(
-    "Reprodução", "Listas", "Guia (EPG)", "Armazenamento", "Sobre",
+    "Reprodução", "Listas", "Guia (EPG)", "Armazenamento",
+    "Resolvedores", "Sobre",
 )
 
 /** Um ajuste encontrável pela busca, com o grupo onde ele mora. */
@@ -48,6 +49,10 @@ val CATALOGO_BUSCA_AJUSTES: List<ItemBuscaAjuste> = listOf(
     ItemBuscaAjuste("Limite do cache", "Armazenamento", "mb tamanho teto"),
     ItemBuscaAjuste("Limpar capas", "Armazenamento", "apagar cache logos"),
     ItemBuscaAjuste("Limpar histórico", "Armazenamento", "recentes buscas apagar"),
+    ItemBuscaAjuste("Resolvedores", "Resolvedores", "receitas fontes versao baixar"),
+    ItemBuscaAjuste("Atualizar resolvedores agora", "Resolvedores", "baixar conferir receita"),
+    ItemBuscaAjuste("Restaurar os do aplicativo", "Resolvedores", "voltar padrao receita embutida"),
+    ItemBuscaAjuste("Endereço dos resolvedores", "Resolvedores", "link indice paginas"),
     ItemBuscaAjuste("Versão do aplicativo", "Sobre", "versao night air"),
     ItemBuscaAjuste("Verificar atualização", "Sobre", "nova versao release"),
     ItemBuscaAjuste("Licenças", "Sobre", "agpl biblioteca codigo aberto"),
@@ -120,6 +125,17 @@ fun formatarMb(bytes: Long): String {
     } else {
         String.format(Locale.forLanguageTag("pt-BR"), "%.0f MB", mb)
     }
+}
+
+/**
+ * Resumo do grupo Resolvedores pelo estado real: quantas fontes
+ * têm receita e quantas estão com a baixada em vigor.
+ */
+fun resumoResolvedores(totalFontes: Int, baixadas: Int): String = when {
+    totalFontes <= 0 -> "Receitas das fontes"
+    baixadas <= 0 -> "$totalFontes fontes do aplicativo"
+    baixadas == 1 -> "$totalFontes fontes · 1 atualizada"
+    else -> "$totalFontes fontes · $baixadas atualizadas"
 }
 
 /** Resumo do grupo Armazenamento: cache real ocupado. */

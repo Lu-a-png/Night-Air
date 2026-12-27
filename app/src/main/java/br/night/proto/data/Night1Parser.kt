@@ -22,7 +22,8 @@ data class Fonte(
 
     /** Apelido mostrado na tela. Nome de fonte/site nunca aparece. */
     val astro: String
-        get() = ASTROS[esquema] ?: if (direta) "Direto" else "Fonte"
+        get() = ASTROS[esquema] ?: AstrosReceitas.astro(esquema)
+            ?: if (direta) "Direto" else "Fonte"
 
     /**
      * Áudio declarado: rótulo dub/leg ou parâmetro ?audio= do próprio
@@ -102,6 +103,11 @@ data class IndiceNight1(
     val seriesDeclaradas: Int? = null,
     /** Linhas ep: declaradas (fontes de episódio, não episódios únicos). */
     val linhasEpDeclaradas: Int? = null,
+    /** Linha `resolvedores:` opcional: endereço (relativo à base
+     *  da lista ou URL absoluta) do índice de resolvedores desta
+     *  lista. Sobrescreve o endereço padrão dos Ajustes só para
+     *  ela; ausente, vale o padrão configurado. */
+    val resolvedores: String? = null,
 )
 
 /**
@@ -119,6 +125,7 @@ object Night1Parser {
         var filmes: Int? = null
         var series: Int? = null
         var episodios: Int? = null
+        var resolvedores: String? = null
         BufferedReader(reader).forEachLine { raw ->
             val linha = raw.trim().trimStart('\uFEFF')
             if (linha.isEmpty() || linha.startsWith("#")) return@forEachLine
@@ -131,10 +138,12 @@ object Night1Parser {
                 "filmes" -> filmes = valor.toIntOrNull()
                 "series", "séries" -> series = valor.toIntOrNull()
                 "episodios", "episódios" -> episodios = valor.toIntOrNull()
+                "resolvedores" -> resolvedores = valor.takeIf { it.isNotBlank() }
+                // chave desconhecida: ignorada (formato futuro não quebra)
             }
         }
         require(formato == "night1") { "indice.txt sem formato night1" }
-        return IndiceNight1(versao, canais, filmes, series, episodios)
+        return IndiceNight1(versao, canais, filmes, series, episodios, resolvedores)
     }
 
     fun parseCanais(reader: Reader, emitir: (Canal) -> Unit): Int {
