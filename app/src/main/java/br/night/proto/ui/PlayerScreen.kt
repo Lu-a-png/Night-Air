@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -554,6 +555,20 @@ fun PlayerScreen(
             // Orientação NÃO volta aqui: trocar de canal pelo atalho
             // recria esta tela e tem que manter a tela cheia. Quem
             // sai do player de verdade restaura (App).
+        }
+    }
+
+    // Vídeo tocando não é inatividade: segura a tela acesa
+    // enquanto toca; pausou ou saiu do player, solta.
+    DisposableEffect(pausado, estado) {
+        val janela = atividade?.window
+        if (!pausado && estado != "terminou") {
+            janela?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            janela?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            janela?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
