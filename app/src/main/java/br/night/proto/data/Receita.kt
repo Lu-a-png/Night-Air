@@ -110,7 +110,7 @@ data class Receita(
         /** Versão do motor de receitas deste aplicativo. Sobe só
          *  quando o motor ganha recurso novo que receita futura
          *  pode declarar em `motorMinimo`. */
-        const val VERSAO_MOTOR = 1
+        const val VERSAO_MOTOR = 2
 
         /** Piso do teto de resolução de qualquer receita. */
         const val TETO_PADRAO_MS = 20_000
@@ -309,8 +309,14 @@ data class Receita(
                 corpoModelo = obj.optString("corpoModelo").takeIf { it.isNotBlank() },
                 tipoConteudo = obj.optString("tipoConteudo").takeIf { it.isNotBlank() },
                 timeoutMs = obj.optInt("timeoutMs", 10_000).coerceIn(1_000, 45_000),
-                repeticoes = obj.optInt("repeticoes", 1).coerceIn(1, 3),
-                esperaMs = obj.optLong("esperaMs", 0).coerceIn(0, 2_000),
+                // Tetos do motor 2: passo instável pode declarar até
+                // 6 tentativas com espera de até 8s (crescente: base
+                // × número da tentativa — 2/4/6/8s com base 2000,
+                // margem do resolvedor fixo). O teto total da receita
+                // continua mandando: tentativa não passa do prazo.
+                repeticoes = obj.optInt("repeticoes", 1).coerceIn(1, 6),
+                esperaMs = obj.optLong("esperaMs", 0).coerceIn(0, 8_000),
+                esperaCrescente = obj.optBoolean("esperaCrescente", false),
                 naoRepetirStatus = listaNumeros(obj.optJSONArray("naoRepetirStatus")).toSet(),
                 opcional = obj.optBoolean("opcional", false),
                 pularSePresentes = listaTextos(obj.optJSONArray("pularSePresentes")),
@@ -517,6 +523,9 @@ data class PassoReceita(
     val timeoutMs: Int = 10_000,
     val repeticoes: Int = 1,
     val esperaMs: Long = 0,
+    /** Espera entre tentativas cresce: base × tentativa (1, 2, 3…).
+     *  Sem declarar, espera fixa de sempre. Motor 2. */
+    val esperaCrescente: Boolean = false,
     val naoRepetirStatus: Set<Int> = emptySet(),
     /** Falha do passo não mata a rota. */
     val opcional: Boolean = false,
@@ -607,6 +616,15 @@ data class RespostaReceita(
 
 /** Status HTTP de um passo, para a receita poder não repetir certos códigos. */
 class HttpStatusReceita(val status: Int) : IOException("HTTP $status")
+
+/**
+ * Falha de um passo nomeado da receita, com a causa original. É o que
+ * permite ao Testar fontes dizer em qual passo a fonte caiu (embed,
+ * gateway, página…) sem expor endereço nem host na tela: o nome do
+ * passo é genérico, declarado na receita, nunca o site.
+ */
+class FalhaPassoReceita(val passo: String, causa: Throwable) :
+    IOException("passo $passo falhou", causa)
 
 /**
  * Motor de receita. [buscar] é injetável para teste; no app é o GET real.
@@ -1097,8 +1115,14 @@ class MotorReceita(
                 else -> executarPedido(passo, estado)
             }
         } catch (e: Throwable) {
-            if (!passo.opcional) throw e
-            return
+            if (passo.opcional) return
+            // Nomeia o passo que caiu (o mais interno vence: subpasso
+            // já nomeado não é renomeado pelo paraCada que o contém).
+            // Cancelamento sobe como está, sem virar falha de passo.
+            if (e is FalhaPassoReceita || estado.cancelamento?.cancelado == true) {
+                throw e
+            }
+            throw FalhaPassoReceita(passo.nome, e)
         }
         if (chaveMapa != null && passo.mapaVariaveis.isNotEmpty()) {
             val valores = passo.mapaVariaveis.mapNotNull { nome ->
@@ -1123,6 +1147,11 @@ class MotorReceita(
             restante -= fatia
         }
     }
+
+    /** Espera antes da próxima tentativa: fixa, ou crescente
+     *  (base × tentativa que acabou de falhar) se a receita declarar. */
+    private fun esperaEntreTentativas(passo: PassoReceita, tentativa: Int): Long =
+        if (passo.esperaCrescente) passo.esperaMs * tentativa else passo.esperaMs
 
     /** Último que respondeu vai primeiro (sessão), resto na ordem. */
     private fun ordenarUltimoBom(
@@ -1292,7 +1321,7 @@ class MotorReceita(
                 ultimoErro = e
                 if (e is HttpStatusReceita && e.status in passo.naoRepetirStatus) throw e
                 if (tentativa < passo.repeticoes - 1 && passo.esperaMs > 0) {
-                    esperar(passo.esperaMs, estado)
+                    esperar(esperaEntreTentativas(passo, tentativa + 1), estado)
                 }
             }
         }
@@ -1332,7 +1361,7 @@ class MotorReceita(
                     ultimoErro = e
                     if (e is HttpStatusReceita && e.status in passo.naoRepetirStatus) break
                     if (tentativa < passo.repeticoes && passo.esperaMs > 0) {
-                        esperar(passo.esperaMs, estado)
+                        esperar(esperaEntreTentativas(passo, tentativa), estado)
                     }
                 }
             }

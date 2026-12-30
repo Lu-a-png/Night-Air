@@ -5,6 +5,7 @@ A versão mais recente fica no topo.
 
 | Versão | Destaque |
 | --- | --- |
+| [0.2.27](changelog/0.2.27.md) | Motivo visível no teste de fontes e ícone novo |
 | [0.2.25](changelog/0.2.25.md) | Resolvedores atualizáveis pela rede, sem atualizar o aplicativo |
 | [0.2.24](changelog/0.2.24.md) | Mais endereços de reserva nas fontes existentes |
 | [0.2.23](changelog/0.2.23.md) | Voltar em camadas, folha de fontes abraçando o conteúdo e deitado sem colisão |

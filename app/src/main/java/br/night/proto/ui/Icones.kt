@@ -519,13 +519,25 @@ object Icones {
         curveTo(16f, 19f, 19.5f, 19f, 20f, 21.5f)
     }
 
+    /** Canopus: estrela brilhante sobre a quilha do navio. */
+    val Canopus: ImageVector = linha("canopus") {
+        moveTo(12f, 2.5f); lineTo(13.2f, 6.8f); lineTo(17.5f, 8f)
+        lineTo(13.2f, 9.2f); lineTo(12f, 13.5f); lineTo(10.8f, 9.2f)
+        lineTo(6.5f, 8f); lineTo(10.8f, 6.8f); close()
+        moveTo(12f, 13.5f); lineTo(12f, 17.5f)
+        moveTo(3.5f, 15.5f)
+        curveTo(5f, 19.5f, 8.5f, 21.5f, 12f, 21.5f)
+        curveTo(15.5f, 21.5f, 19f, 19.5f, 20.5f, 15.5f)
+        moveTo(3.5f, 15.5f); lineTo(20.5f, 15.5f)
+    }
+
     /** Direto: play com traço — direto ao ponto. */
     val Direto: ImageVector = linha("direto") {
         moveTo(2.5f, 12f); lineTo(6.5f, 12f)
         moveTo(9f, 5f); lineTo(20.5f, 12f); lineTo(9f, 19f); close()
     }
 
-    /** Toda origem tem ícone próprio: as 20 receitas + Direto.
+    /** Toda origem tem ícone próprio: as 21 receitas + Direto.
      *  Fonte nova entra com ícone desenhado na mesma compilação. */
     fun doAstro(astro: String): ImageVector? = when (astro) {
         "Órion" -> Orion
@@ -548,6 +560,7 @@ object Icones {
         "Hadar" -> Hadar
         "Régulo" -> Regulo
         "Bellatrix" -> Bellatrix
+        "Canopus" -> Canopus
         "Direto" -> Direto
         else -> null
     }

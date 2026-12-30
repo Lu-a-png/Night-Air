@@ -5,6 +5,7 @@ import br.night.proto.data.MotorReceita
 import br.night.proto.data.Receita
 import br.night.proto.data.CabecalhosFonte
 import br.night.proto.data.RespostaReceita
+import br.night.proto.data.motivoFalhaFonte
 import br.night.proto.data.resolverFonte
 import br.night.proto.data.tetoPlayFonteMs
 import br.night.proto.data.tetoTesteFonteMs
@@ -49,7 +50,7 @@ class TestarFonteTest {
         })
         val fonte = Fonte(endereco = "teste://42")
         assertEquals(
-            "Falhou",
+            "Falhou · erro interno",
             testarFonte(fonte, mapOf("teste" to receita), motor),
         )
     }
@@ -61,16 +62,16 @@ class TestarFonteTest {
             throw OutOfMemoryError("corpo gigante")
         })
         assertEquals(
-            "Falhou",
+            "Falhou · erro interno",
             testarFonte(Fonte("teste://42"), mapOf("teste" to receita), motor),
         )
     }
 
     @Test
     fun `endereco direto invalido vira Falhou`() {
-        assertEquals(
-            "Falhou",
-            testarFonte(Fonte("https://"), emptyMap(), MotorReceita()),
+        assertTrue(
+            testarFonte(Fonte("https://"), emptyMap(), MotorReceita())
+                .startsWith("Falhou · na sonda · "),
         )
         // Esquema sem receita avisa, não derruba.
         assertEquals(
@@ -115,8 +116,8 @@ class TestarFonteTest {
         ) { indice, resultado -> resultados[indice] = resultado }
         val duracao = System.currentTimeMillis() - inicio
         assertEquals("OK", resultados[0])
-        assertEquals("Falhou", resultados[1])
-        assertEquals("Falhou", resultados[2])
+        assertEquals("Falhou · erro interno", resultados[1])
+        assertEquals("Falhou · tempo total esgotado", resultados[2])
         assertTrue("teto por fonte nao segurou: ${duracao}ms", duracao < 3_000)
     }
 
@@ -222,5 +223,95 @@ class TestarFonteTest {
         assertEquals(pedidosAntes, pedidos)
         assertEquals(primeira.endereco, segunda.endereco)
         assertEquals("https://embed.exemplo.invalid/", segunda.cabecalhos["Referer"])
+    }
+
+    @Test
+    fun `falha nomeia o passo e a causa sem expor endereco`() {
+        // Embed que responde sem o vídeo: motivo diz passo e causa,
+        // nunca host nem endereço (print do teste fecha o passo).
+        val receita = Receita.parse(
+            """
+            {
+              "astro": "Teste", "esquema": "motivo", "versao": 1,
+              "idRegex": "^(\\d+)$", "idVariaveis": ["codigo"],
+              "dominios": ["exemplo.invalid"], "cacheSegundos": 0,
+              "rotas": [{"passos": [
+                {"nome": "gateway", "modelo": "https://exemplo.invalid/g/{codigo}",
+                 "extrair": {"embed": {"tipo": "json", "caminho": "$.embed"}}},
+                {"nome": "embed", "modelo": "{embed}", "variaveisBrutas": ["embed"],
+                 "extrair": {"resultado": {"tipo": "regex",
+                   "padrao": "(https://cdn\\.exemplo\\.invalid/[^\\s]+)"}}}
+              ]}]
+            }
+            """.trimIndent(),
+        )
+        val motor = MotorReceita(transportar = { pedido ->
+            if (pedido.endereco.contains("/g/")) {
+                RespostaReceita(200, """{"embed":"https://exemplo.invalid/e/1"}""")
+            } else {
+                RespostaReceita(200, "<html>corpo cortado")
+            }
+        })
+        val resultado = testarFonte(
+            Fonte("motivo://1"), mapOf("motivo" to receita), motor,
+        )
+        assertEquals("Falhou · no embed · resposta sem o vídeo", resultado)
+        assertTrue(!resultado.contains("exemplo"))
+    }
+
+    @Test
+    fun `motivo traduz status e tempo esgotado`() {
+        val status = br.night.proto.data.FalhaPassoReceita(
+            "gateway", br.night.proto.data.HttpStatusReceita(403),
+        )
+        assertEquals("no gateway · HTTP 403", motivoFalhaFonte(status))
+        val tempo = br.night.proto.data.FalhaPassoReceita(
+            "embed", java.net.SocketTimeoutException("read timed out"),
+        )
+        assertEquals("no embed · tempo esgotado", motivoFalhaFonte(tempo))
+    }
+
+    @Test
+    fun `motor 2 aceita seis tentativas com espera crescente`() {
+        // Margem do resolvedor fixo: 5 tentativas, espera 2/4/6/8s.
+        // Teto antigo cortava em 3 tentativas e 2s fixos.
+        val receita = Receita.parse(
+            """
+            {
+              "astro": "Teste", "esquema": "margem", "versao": 1,
+              "motorMinimo": 2, "tetoResolucaoMs": 90000,
+              "idRegex": "^(\\d+)$", "idVariaveis": ["codigo"],
+              "dominios": ["exemplo.invalid"], "cacheSegundos": 0,
+              "rotas": [{"passos": [
+                {"nome": "embed", "modelo": "https://exemplo.invalid/e/{codigo}",
+                 "repeticoes": 5, "esperaMs": 2000, "esperaCrescente": true,
+                 "timeoutMs": 1000,
+                 "extrair": {"resultado": {"tipo": "json", "caminho": "$.url"}}}
+              ]}]
+            }
+            """.trimIndent(),
+        )
+        val passo = receita.rotas[0].passos[0]
+        assertEquals(5, passo.repeticoes)
+        assertEquals(2_000L, passo.esperaMs)
+        assertTrue(passo.esperaCrescente)
+        assertEquals(2, Receita.VERSAO_MOTOR)
+        // Acima do teto novo, corta no teto (não trava o play).
+        val exagerada = Receita.parse(
+            """
+            {
+              "astro": "Teste", "esquema": "margem2", "versao": 1,
+              "idRegex": "^(\\d+)$", "idVariaveis": ["codigo"],
+              "dominios": ["exemplo.invalid"], "cacheSegundos": 0,
+              "rotas": [{"passos": [
+                {"nome": "embed", "modelo": "https://exemplo.invalid/e/{codigo}",
+                 "repeticoes": 99, "esperaMs": 99999,
+                 "extrair": {"resultado": {"tipo": "json", "caminho": "$.url"}}}
+              ]}]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(6, exagerada.rotas[0].passos[0].repeticoes)
+        assertEquals(8_000L, exagerada.rotas[0].passos[0].esperaMs)
     }
 }

@@ -1,7 +1,14 @@
 package br.night.proto.data
 
+import java.io.EOFException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -161,9 +168,71 @@ fun ordenarFontes(fontes: List<Fonte>, astroLembrado: String?): List<Fonte> {
 }
 
 /**
+ * Motivo curto da falha de uma fonte, em português e sem endereço
+ * nem host: passo genérico da receita (embed, gateway, página…) +
+ * causa traduzida. É o que a linha do Testar fontes mostra embaixo
+ * do "Falhou" — print do resultado fecha o passo que caiu, em vez
+ * de um "Falhou" mudo que obriga a chutar a próxima correção.
+ */
+fun motivoFalhaFonte(erro: Throwable): String {
+    val cadeia = generateSequence(erro) { it.cause }.toList()
+    val passo = cadeia.filterIsInstance<FalhaPassoReceita>()
+        .firstOrNull()?.passo
+    val causa = when {
+        cadeia.any { it is HttpStatusReceita } ->
+            "HTTP " + cadeia.filterIsInstance<HttpStatusReceita>().first().status
+        cadeia.any { it is SocketTimeoutException } -> "tempo esgotado"
+        cadeia.any { it is UnknownHostException } -> "endereço não encontrado"
+        cadeia.any { it is ConnectException } -> "conexão recusada"
+        cadeia.any { it is SSLException } -> "conexão segura recusada"
+        cadeia.any { it is EOFException } -> "resposta cortada"
+        cadeia.any { it is SocketException } -> "conexão cortada"
+        cadeia.any { it is MalformedURLException } -> "endereço inválido"
+        cadeia.any {
+            it.message?.contains("não extraiu") == true ||
+                it.message?.contains("não achou endereço") == true ||
+                it.message?.contains("sem endereço final") == true
+        } -> "resposta sem o vídeo"
+        cadeia.any { it.message?.contains("sem candidatos") == true } ->
+            "sem opções"
+        cadeia.any {
+            it.message?.contains("estourou o teto") == true ||
+                it.message?.contains("prazo da resolução") == true
+        } -> "tempo total esgotado"
+        cadeia.any { it.message?.contains("fora do padrão") == true } ->
+            "endereço fora do padrão"
+        cadeia.any { it.message?.contains("manifesto sem") == true } ->
+            "manifesto inválido"
+        cadeia.any { it is Error } -> "erro interno"
+        else -> "não respondeu"
+    }
+    val rotulo = passo?.let { rotuloPasso(it) }
+    return if (rotulo != null) "no $rotulo · $causa" else causa
+}
+
+/** Nome do passo da receita em rótulo curto de tela. Passo é nome
+ *  genérico da cadeia (nunca host); desconhecido cai no próprio nome
+ *  limpo, sem inventar etapa. */
+private fun rotuloPasso(passo: String): String = when {
+    passo.startsWith("embed") -> "embed"
+    passo == "gateway" -> "gateway"
+    passo.endsWith("-validar") || passo == "validar" -> "sonda"
+    passo in setOf("titulo", "indice", "detalhe", "episodio", "pagina") ->
+        "página do título"
+    passo in setOf("busca", "cruzamento", "id-externo", "confere") ->
+        "busca do título"
+    passo in setOf("streams", "player", "dados", "dados-player", "ajax",
+        "watch", "watch-reserva", "midia", "video", "direto", "hash",
+        "involucro", "dominios") -> "pedido do vídeo"
+    passo.startsWith("opco") -> "opções"
+    else -> passo.replace('-', ' ')
+}
+
+/**
  * Teste de fonte sem entrar no filme/canal: resolve e pede o início do
  * endereço final com os cabeçalhos de play. Devolve "OK", "Sem receita"
- * ou "Falhou". Nunca registra endereço em log/tela.
+ * ou "Falhou · <motivo>" com passo e causa em português curto.
+ * Nunca registra endereço em log/tela.
  */
 fun testarFonte(
     fonte: Fonte,
@@ -174,17 +243,22 @@ fun testarFonte(
     // Blindagem (regressão v0.2.1: "Testar fontes derrubando o app"):
     // receita nova pode lançar Error (memória, packer, regex), não só
     // Exception — Error escapava do catch e fechava o aplicativo.
-    // Teste de fonte nunca derruba: qualquer falha vira "Falhou" na linha.
+    // Teste de fonte nunca derruba: qualquer falha vira "Falhou" na
+    // linha, agora com o motivo junto.
+    val resolvida = try {
+        resolverFonte(fonte, receitas, motorReceita)
+    } catch (e: Throwable) {
+        return "Falhou · " + motivoFalhaFonte(e)
+    }
+    if (!resolvida.endereco.startsWith("http://") &&
+        !resolvida.endereco.startsWith("https://")
+    ) {
+        return "Falhou · na sonda · endereço inválido"
+    }
     return try {
-        val resolvida = resolverFonte(fonte, receitas, motorReceita)
-        if (!resolvida.endereco.startsWith("http://") &&
-            !resolvida.endereco.startsWith("https://")
-        ) {
-            return "Falhou"
-        }
         LimitePedidosRede.executar { sondarEndereco(resolvida) }
     } catch (e: Throwable) {
-        "Falhou"
+        "Falhou · na sonda · " + motivoFalhaFonte(e)
     }
 }
 
@@ -205,7 +279,7 @@ private fun sondarEndereco(resolvida: FonteResolvida): String {
             conn.inputStream.use { it.read(ByteArray(1024)) }
             "OK"
         } else {
-            "Falhou"
+            "Falhou · na sonda · HTTP $codigo"
         }
     } finally {
         conn.disconnect()
@@ -242,15 +316,15 @@ suspend fun testarFontesProgressivo(
                         try {
                             testar(fonte)
                         } catch (e: CancellationException) {
-                            "Falhou"
+                            "Falhou · tempo total esgotado"
                         } catch (e: Throwable) {
-                            "Falhou"
+                            "Falhou · " + motivoFalhaFonte(e)
                         }
                     }
                     withTimeoutOrNull(
                         tetoTesteFonteMs(fonte, receitas, tetoMsPorFonte),
                     ) { trabalho.await() }
-                        ?: "Falhou"
+                        ?: "Falhou · tempo total esgotado"
                 }
                 aoResultado(indice, resultado)
             }

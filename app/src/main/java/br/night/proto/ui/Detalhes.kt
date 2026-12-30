@@ -131,6 +131,12 @@ private fun TopoDetalhe(
  * testando…/Falhou/na fila, Usar a mais rápida e Cancelar.
  * Índices são os da lista completa. Usado no detalhe e no player.
  */
+/** Motivo que acompanha o "Falhou" do teste ("Falhou · no embed ·
+ *  resposta sem o vídeo" → "no embed · resposta sem o vídeo"). */
+private fun motivoTeste(resultado: String?): String? =
+    resultado?.takeIf { it.startsWith("Falhou · ") }
+        ?.removePrefix("Falhou · ")
+
 /** Rótulo da fonte (do usuário): áudio curto + apelido. */
 internal fun rotuloFonte(fonte: Fonte, comAudio: Boolean = true): String =
     if (!comAudio) {
@@ -396,39 +402,57 @@ internal fun SeletorFontes(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
-                        when (resultado) {
-                            "OK" -> Icones.Confirmar
-                            "Falhou" -> Icones.Fechar
-                            "na fila" -> Icones.Relogio
+                        when {
+                            resultado == "OK" -> Icones.Confirmar
+                            resultado?.startsWith("Falhou") == true ->
+                                Icones.Fechar
+                            resultado == "na fila" -> Icones.Relogio
                             else -> Icones.Atualizar
                         },
                         contentDescription = null,
-                        tint = when (resultado) {
-                            "OK" -> NightCores.Destaque
-                            "Falhou" -> NightCores.Erro
+                        tint = when {
+                            resultado == "OK" -> NightCores.Destaque
+                            resultado?.startsWith("Falhou") == true ->
+                                NightCores.Erro
                             else -> NightCores.TextoSecundario
                         },
                         modifier = Modifier.size(20.dp),
                     )
-                    Text(
-                        rotuloFonte(fonte, comAudio),
-                        color = NightCores.Texto,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            rotuloFonte(fonte, comAudio),
+                            color = NightCores.Texto,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // Motivo da falha embaixo do nome, em duas
+                        // linhas no máximo: cartão não quebra em pé,
+                        // deitado nem na TV, e o print fecha o passo.
+                        motivoTeste(resultado)?.let { motivo ->
+                            Text(
+                                motivo,
+                                color = NightCores.Erro,
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     Text(
                         when {
                             resultado == "OK" &&
                                 temposTeste[indice] != null ->
                                 formatarSegundosTeste(temposTeste[indice]!!)
                             resultado == "testando…" -> "testando…"
+                            resultado?.startsWith("Falhou") == true -> "Falhou"
                             else -> resultado.orEmpty()
                         },
-                        color = when (resultado) {
-                            "OK" -> NightCores.Destaque
-                            "Falhou" -> NightCores.Erro
+                        color = when {
+                            resultado == "OK" -> NightCores.Destaque
+                            resultado?.startsWith("Falhou") == true ->
+                                NightCores.Erro
                             else -> NightCores.TextoSecundario
                         },
                         fontWeight = FontWeight.SemiBold,
@@ -484,7 +508,7 @@ internal fun SeletorFontes(
                     resultadoTeste == "OK" &&
                         temposTeste[indice] != null ->
                         formatarSegundosTeste(temposTeste[indice]!!)
-                    resultadoTeste == "Falhou" -> "Falhou"
+                    resultadoTeste?.startsWith("Falhou") == true -> "Falhou"
                     resultadoTeste != null -> resultadoTeste
                     rotuloAtiva != null && ativa -> rotuloAtiva
                     indice == maisRapida -> "Melhor"
@@ -551,6 +575,16 @@ internal fun SeletorFontes(
                                 "Funcionou da última vez",
                                 color = NightCores.TextoSecundario,
                                 fontSize = 13.sp,
+                            )
+                        }
+                        motivoTeste(resultadoTeste)?.let { motivo ->
+                            Text(
+                                motivo,
+                                color = NightCores.Erro,
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
