@@ -281,3 +281,75 @@ fun controlesPodemSumirSozinhos(
     deitado: Boolean,
 ): Boolean = deitado && controlesVisiveis && !pausado &&
     !painelAberto && !focoNosControles
+
+/**
+ * Vídeo vertical de verdade (9:16 e vizinhos): altura bem maior
+ * que a largura. Quadrado/4:3 em pé não é vertical — limiar de
+ * 1,2x separa sem pegar vídeo deitado com barra preta embutida.
+ * Tamanho desconhecido (0) não é vertical.
+ */
+fun videoVertical(largura: Int, altura: Int): Boolean =
+    largura > 0 && altura > largura * 6 / 5
+
+/**
+ * Altura da área do vídeo vertical em pé: a faixa 16:9 espremia
+ * o 9:16 numa tirinha; vertical ganha 72% da altura da tela
+ * (Redmi 393x873: ~629 dp, informações e ações rolam abaixo sem
+ * sumir). Teto pela largura na proporção 9:16 cheia + folga,
+ * para tela baixa não esticar a área além do vídeo.
+ */
+fun alturaVideoVerticalEmPeDp(larguraDp: Float, alturaDp: Float): Float =
+    minOf(alturaDp * 0.72f, larguraDp * 16f / 9f * 1.15f).coerceAtLeast(0f)
+
+/**
+ * Proporção efetiva no player: vídeo vertical + preencher ligado
+ * vira Preencher (Zoom) só para esse vídeo; desligado, vale a
+ * proporção geral de sempre. Nunca preenche sozinho.
+ */
+fun proporcaoEfetiva(
+    proporcaoGeral: String,
+    ehVertical: Boolean,
+    preencherVertical: Boolean,
+): String = if (ehVertical && preencherVertical) "Preencher" else proporcaoGeral
+
+/** Segundos que faltam para acabar (0 sem duração ou já no fim). */
+fun restanteMs(posicaoMs: Long, duracaoMs: Long): Long =
+    if (duracaoMs <= 0) 0 else (duracaoMs - posicaoMs).coerceAtLeast(0)
+
+/**
+ * Hora de pré-resolver o próximo episódio: faltando ~30 s (em
+ * episódio curto de 1-3 min é o que dá tempo da fonte lenta;
+ * em episódio longo, só nos últimos 30 s, sem gastar rede à
+ * toa). Sem próximo, sem automático ou já pré-resolvido, nunca.
+ */
+fun devePreResolverProximo(
+    posicaoMs: Long,
+    duracaoMs: Long,
+    temProximo: Boolean,
+    automatico: Boolean,
+    jaPreResolveu: Boolean,
+): Boolean {
+    if (!temProximo || !automatico || jaPreResolveu) return false
+    if (duracaoMs <= 0 || posicaoMs <= 0) return false
+    val restante = restanteMs(posicaoMs, duracaoMs)
+    return restante in 1..30_000
+}
+
+/**
+ * Cartão "Próximo episódio em Ns": aparece nos últimos 5 s
+ * tocando, com automático ligado e sem cancelamento. Pausado
+ * não conta (o fim não chega); seek para trás some com ele.
+ */
+fun mostrarCartaoProximo(
+    posicaoMs: Long,
+    duracaoMs: Long,
+    temProximo: Boolean,
+    automatico: Boolean,
+    cancelado: Boolean,
+    pausado: Boolean,
+): Boolean {
+    if (!temProximo || !automatico || cancelado || pausado) return false
+    if (duracaoMs <= 0) return false
+    val restante = restanteMs(posicaoMs, duracaoMs)
+    return restante in 1..5_000
+}

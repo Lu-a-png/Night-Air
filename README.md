@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/vers%C3%A3o-v0.2.27-F5C518?style=flat-square&labelColor=0B1226" alt="Versão v0.2.27">
+  <img src="https://img.shields.io/badge/vers%C3%A3o-v0.2.28-F5C518?style=flat-square&labelColor=0B1226" alt="Versão v0.2.28">
   <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&labelColor=0B1226" alt="Android 7.0 ou mais novo">
   <img src="https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-4C9AFF?style=flat-square&labelColor=0B1226" alt="Licença AGPL-3.0">
   <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=flat-square&labelColor=0B1226" alt="Kotlin e Compose">

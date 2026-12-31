@@ -612,6 +612,11 @@ data class RespostaReceita(
     val status: Int,
     val corpo: String,
     val cabecalhos: Map<String, List<String>> = emptyMap(),
+    /** Endereço depois dos redirects seguidos na mão (v0.2.28);
+     *  vazio em transporte de teste = o próprio endereço pedido. */
+    val enderecoFinal: String = "",
+    /** Set-Cookie de cada salto com o host que o mandou. */
+    val cookiesSaltos: List<Pair<String, String>> = emptyList(),
 )
 
 /** Status HTTP de um passo, para a receita poder não repetir certos códigos. */
@@ -654,7 +659,7 @@ class MotorReceita(
             cancelamento = pedido.cancelamento,
             limiteCorpoBytes = pedido.limiteCorpoBytes,
         )
-        RespostaReceita(r.status, r.corpo, r.cabecalhos)
+        RespostaReceita(r.status, r.corpo, r.cabecalhos, r.enderecoFinal, r.cookiesSaltos)
     },
 ) {
     private data class Entrada(val resolucao: Resolucao, val expiraEmMs: Long)
@@ -1038,7 +1043,7 @@ class MotorReceita(
 
     /**
      * Substitui {nome} no modelo por varredura manual de texto, sem
-     * regex. Motivo provado no aparelho (v0.2.5, print do o usuário):
+     * regex. Motivo provado no aparelho (v0.2.5, print do usuário):
      * a regex antiga de placeholder tinha a chave de fechamento solta,
      * que o motor JVM dos testes aceita, mas o ICU do Android rejeita
      * com PatternSyntaxException — derrubava play e Testar fontes em
@@ -1424,14 +1429,31 @@ class MotorReceita(
                 ),
             )
         }
-        guardarCookies(url.host.lowercase(), resposta.cabecalhos, estado)
+        // Cookies de cada salto no host dele; o da resposta final
+        // também (transporte de teste pode só trazer o final).
+        for ((hostSalto, cookie) in resposta.cookiesSaltos) {
+            guardarCookies(
+                hostSalto,
+                mapOf("Set-Cookie" to listOf(cookie)),
+                estado,
+            )
+        }
+        // Origem/endereço guardados valem pelo destino final dos
+        // redirects: casa nova é a origem certa do Referer dos
+        // passos seguintes, não o domínio antigo que redirecionou.
+        val urlFinal = resposta.enderecoFinal
+            .takeIf { it.isNotBlank() }
+            ?.let { runCatching { URL(it) }.getOrNull() } ?: url
+        guardarCookies(urlFinal.host.lowercase(), resposta.cabecalhos, estado)
         val statusOk = resposta.status in 200..299 ||
             (!passo.seguirRedirect && resposta.status in 300..399)
         if (!statusOk) throw HttpStatusReceita(resposta.status)
         passo.guardarOrigemEm?.let {
-            estado.vars[it] = "${url.protocol}://${url.host}"
+            estado.vars[it] = "${urlFinal.protocol}://${urlFinal.host}"
         }
-        passo.guardarEnderecoEm?.let { estado.vars[it] = endereco }
+        passo.guardarEnderecoEm?.let {
+            estado.vars[it] = resposta.enderecoFinal.ifBlank { endereco }
+        }
         aplicarExtracoes(passo, resposta.corpo, resposta.cabecalhos, estado)
         if (passo.validarExtraidoVariavel != null) {
             executarValidacao(

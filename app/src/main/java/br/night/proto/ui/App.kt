@@ -369,6 +369,49 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             episodio = episodio?.second,
         )
 
+        // Próximo episódio do pedido em tela: rótulo + fontes
+        // (pré-resolução antes do fim, v0.2.28). Vale para abrir
+        // episódio e para a virada automática — sem isso a cadeia
+        // parava no segundo episódio. Só aplica se o pedido ainda
+        // é o mesmo quando a leitura do catálogo volta.
+        fun preencherProximo(
+            serie: TituloVod,
+            episodioAtual: Pair<Int, Int>,
+            chaveAtual: String,
+        ) {
+            escopo.launch {
+                val proximo = withContext(Dispatchers.IO) {
+                    val eps = catalogo.episodios(serie)
+                    val ordenados = eps
+                        .map { it.temporada to it.episodio }
+                        .distinct().sortedWith(
+                            compareBy({ it.first }, { it.second }),
+                        )
+                    val indice = ordenados.indexOf(episodioAtual)
+                    ordenados.getOrNull(indice + 1)?.let { ep ->
+                        val fontesEp = eps.filter {
+                            it.temporada == ep.first &&
+                                it.episodio == ep.second
+                        }.map { it.fonte }
+                        Triple(
+                            "Episódio ${ep.second} · Temporada ${ep.first}",
+                            fontesEp,
+                            itemDeVod(serie, ep).chave,
+                        )
+                    }
+                }
+                if (proximo != null && pedido?.item?.chave == chaveAtual) {
+                    pedido = pedido?.copy(
+                        proximoRotulo = proximo.first,
+                        proximoFontes = br.night.proto.data.ordenarFontes(
+                            proximo.second,
+                            estado.fonteQueTocou[proximo.third],
+                        ),
+                    )
+                }
+            }
+        }
+
         fun tocarCanal(
             canal: Canal,
             fontes: List<Fonte>,
@@ -728,6 +771,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                                         astroLembrado =
                                             estado.fonteQueTocou[itemPlay.chave],
                                     )
+                                    preencherProximo(serie, ep, itemPlay.chave)
                                 }
                             }
                         }
@@ -819,27 +863,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         astroLembrado = estado.fonteQueTocou[itemPlay.chave],
                     )
                     if (episodio != null) {
-                        val chaveAtual = itemPlay.chave
-                        escopo.launch {
-                            val rotulo = withContext(
-                                kotlinx.coroutines.Dispatchers.IO,
-                            ) {
-                                val ordenados = catalogo.episodios(vodDetalhe)
-                                    .map { it.temporada to it.episodio }
-                                    .distinct().sortedWith(
-                                        compareBy({ it.first }, { it.second }),
-                                    )
-                                val indice = ordenados.indexOf(episodio)
-                                ordenados.getOrNull(indice + 1)?.let { ep ->
-                                    "Episódio ${ep.second} · Temporada ${ep.first}"
-                                }
-                            }
-                            if (rotulo != null &&
-                                pedido?.item?.chave == chaveAtual
-                            ) {
-                                pedido = pedido?.copy(proximoRotulo = rotulo)
-                            }
-                        }
+                        preencherProximo(vodDetalhe, episodio, itemPlay.chave)
                     }
                 },
                 aoVoltar = { detalheVod = null },

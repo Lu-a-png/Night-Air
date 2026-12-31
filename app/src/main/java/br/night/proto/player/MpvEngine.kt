@@ -140,20 +140,7 @@ class MpvEngine(
             .filter { !it.key.equals("User-Agent", ignoreCase = true) }
             .joinToString(",") { "${it.key}: ${it.value.replace(",", " ")}" }
         mpv.setPropertyString("http-header-fields", campos)
-        when (proporcao) {
-            "Preencher" -> {
-                mpv.setPropertyString("keepaspect", "yes")
-                mpv.setPropertyString("panscan", "1.0")
-            }
-            "Esticar" -> {
-                mpv.setPropertyString("keepaspect", "no")
-                mpv.setPropertyString("panscan", "0")
-            }
-            else -> {
-                mpv.setPropertyString("keepaspect", "yes")
-                mpv.setPropertyString("panscan", "0")
-            }
-        }
+        aplicarProporcaoInterno(mpv, proporcao)
         // Qualidade máxima também no mpv: reduz acima do teto.
         if (tetoAltura < 1080) {
             mpv.setPropertyString("vf", "scale=-2:'min(ih,$tetoAltura)'")
@@ -179,6 +166,38 @@ class MpvEngine(
             true
         }.getOrElse { false }
     }
+
+    private fun aplicarProporcaoInterno(mpv: MPVLib, proporcao: String) {
+        when (proporcao) {
+            "Preencher" -> {
+                mpv.setPropertyString("keepaspect", "yes")
+                mpv.setPropertyString("panscan", "1.0")
+            }
+            "Esticar" -> {
+                mpv.setPropertyString("keepaspect", "no")
+                mpv.setPropertyString("panscan", "0")
+            }
+            else -> {
+                mpv.setPropertyString("keepaspect", "yes")
+                mpv.setPropertyString("panscan", "0")
+            }
+        }
+    }
+
+    /** Proporção ao vivo, sem recarregar o arquivo (botão
+     *  Preencher/Ajustar do vídeo vertical, v0.2.28). */
+    fun aplicarProporcao(proporcao: String) {
+        val mpv = lib ?: return
+        runCatching { aplicarProporcaoInterno(mpv, proporcao) }
+    }
+
+    /** Tamanho do vídeo carregado (largura x altura), null sem
+     *  vídeo ainda. É o que diz se ele é vertical de verdade. */
+    fun tamanhoVideo(): Pair<Int, Int>? = runCatching {
+        val largura = lib?.getPropertyInt("width") ?: 0
+        val altura = lib?.getPropertyInt("height") ?: 0
+        if (largura > 0 && altura > 0) largura to altura else null
+    }.getOrNull()
 
     fun alternarPausa() {
         runCatching { lib?.command(arrayOf("cycle", "pause")) }

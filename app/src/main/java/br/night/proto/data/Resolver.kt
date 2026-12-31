@@ -263,26 +263,43 @@ fun testarFonte(
 }
 
 private fun sondarEndereco(resolvida: FonteResolvida): String {
-    val conn = URL(resolvida.endereco).openConnection() as HttpURLConnection
-    return try {
-        conn.connectTimeout = 8_000
-        conn.readTimeout = 8_000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", resolvida.agente ?: Http.UA_NAVEGADOR)
-        // Pede só o começo: servidor que ignora o Range não faz o
-        // teste baixar o filme inteiro.
-        conn.setRequestProperty("Range", "bytes=0-1023")
-        for ((k, v) in resolvida.cabecalhos) conn.setRequestProperty(k, v)
-        val codigo = conn.responseCode
-        if (codigo in 200..399) {
-            // Lê um pedaço para confirmar que o corpo vem.
-            conn.inputStream.use { it.read(ByteArray(1024)) }
-            "OK"
-        } else {
-            "Falhou · na sonda · HTTP $codigo"
+    // Redirect seguido na mão também na sonda: endereço final que
+    // rebaixa https->http ou gira de host não vira "Falhou" aqui
+    // enquanto o player abriria (mesma classe do motor, v0.2.28).
+    var atual = resolvida.endereco
+    var saltos = 0
+    while (true) {
+        val conn = URL(atual).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 8_000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", resolvida.agente ?: Http.UA_NAVEGADOR)
+            // Pede só o começo: servidor que ignora o Range não faz o
+            // teste baixar o filme inteiro.
+            conn.setRequestProperty("Range", "bytes=0-1023")
+            for ((k, v) in resolvida.cabecalhos) conn.setRequestProperty(k, v)
+            val codigo = conn.responseCode
+            val salto = Http.decidirRedirect(
+                codigo, "GET", conn.getHeaderField("Location"), atual,
+            )
+            if (salto != null) {
+                if (++saltos > Http.MAX_SALTOS_REDIRECT) {
+                    return "Falhou · na sonda · redirect demais"
+                }
+                atual = salto.endereco
+                continue
+            }
+            return if (codigo in 200..399) {
+                // Lê um pedaço para confirmar que o corpo vem.
+                runCatching { conn.inputStream.use { it.read(ByteArray(1024)) } }
+                "OK"
+            } else {
+                "Falhou · na sonda · HTTP $codigo"
+            }
+        } finally {
+            conn.disconnect()
         }
-    } finally {
-        conn.disconnect()
     }
 }
 

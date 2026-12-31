@@ -34,6 +34,8 @@ val CATALOGO_BUSCA_AJUSTES: List<ItemBuscaAjuste> = listOf(
     ItemBuscaAjuste("Qualidade máxima", "Reprodução", "resolucao 1080p 720p 480p teto"),
     ItemBuscaAjuste("Áudio padrão", "Reprodução", "dublado legendado outras aba"),
     ItemBuscaAjuste("Proporção", "Reprodução", "zoom esticar preencher tela video"),
+    ItemBuscaAjuste("Próximo episódio automático", "Reprodução", "proximo episodio automatico serie microdrama"),
+    ItemBuscaAjuste("Preencher tela no vertical", "Reprodução", "vertical 9:16 preencher tela microdrama"),
     ItemBuscaAjuste("Reserva automática", "Reprodução", "trocar fonte falhar ciclo"),
     ItemBuscaAjuste("Mostrar fonte no player", "Reprodução", "indicador astro faixa"),
     ItemBuscaAjuste("Janela flutuante", "Reprodução", "pip janelinha sair"),
@@ -175,7 +177,7 @@ val OPCOES_PROPORCAO: List<Pair<String, String>> = listOf(
  * valeria para filme/série). Nada decorativo — decisão nomeada
  * no relatório da v0.2.16.
  */
-/** Estilos do player (imagem da imagem aprovada, v0.2.21): A-D. */
+/** Estilos do player (imagem aprovada, v0.2.21): A-D. */
 val OPCOES_ESTILO_PLAYER: List<Pair<String, String>> = listOf(
     "Imersivo" to "A · Imersivo", "Lateral" to "B · Lateral",
     "Gestos" to "C · Gestos", "Dividido" to "D · Dividido",

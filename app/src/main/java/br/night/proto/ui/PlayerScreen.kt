@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -97,6 +96,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -132,6 +132,12 @@ import br.night.proto.data.barrasSistemaVisiveis
 import br.night.proto.data.categoriasDeCanais
 import br.night.proto.data.filtrarCanaisPainel
 import br.night.proto.data.alturaVideoEmPeDp
+import br.night.proto.data.alturaVideoVerticalEmPeDp
+import br.night.proto.data.devePreResolverProximo
+import br.night.proto.data.mostrarCartaoProximo
+import br.night.proto.data.proporcaoEfetiva
+import br.night.proto.data.restanteMs
+import br.night.proto.data.videoVertical
 import br.night.proto.data.reservaLateralDp
 import br.night.proto.data.alturaMaxFolhaDp
 import br.night.proto.data.fracaoProgresso
@@ -167,6 +173,9 @@ data class PedidoPlay(
     val astroLembrado: String? = null,
     /** Rótulo do próximo episódio, quando existe (série). */
     val proximoRotulo: String? = null,
+    /** Fontes do próximo episódio, para pré-resolver antes do
+     *  fim (v0.2.28); vazia = sem pré-resolução. */
+    val proximoFontes: List<Fonte> = emptyList(),
 )
 
 /**
@@ -225,7 +234,7 @@ fun PlayerScreen(
         }
     }
     var terminou by remember { mutableStateOf(false) }
-    var contagemProximo by remember { mutableIntStateOf(8) }
+    var contagemProximo by remember { mutableIntStateOf(5) }
     var proximoCancelado by remember { mutableStateOf(false) }
     // Detalhe do último erro, legível inteiro na área de Detalhes —
     // a faixa mostra só a mensagem curta, sem parêntese cortado.
@@ -233,6 +242,21 @@ fun PlayerScreen(
     var resolvida by remember { mutableStateOf<Pair<Int, FonteResolvida>?>(null) }
     var painel by remember { mutableStateOf<String?>(if (ajustes.estiloPlayer == "Dividido") "fonte" else null) }
     var proporcao by remember { mutableStateOf(ajustes.proporcao) }
+    // Vídeo vertical 9:16 (v0.2.28): preencher é escolha lembrada
+    // por aparelho, nunca corte automático. Tamanho real do vídeo
+    // vem do motor (Media3 avisa, mpv é consultado no relógio).
+    var preencherVertical by remember {
+        mutableStateOf(ajustes.preencherVertical)
+    }
+    var videoLargura by remember { mutableIntStateOf(0) }
+    var videoAltura by remember { mutableIntStateOf(0) }
+    val ehVertical = videoVertical(videoLargura, videoAltura)
+    val proporcaoAtual = proporcaoEfetiva(
+        proporcao, ehVertical, preencherVertical,
+    )
+    // Pré-resolução do próximo episódio: uma vez por abertura.
+    var preResolveuProximo by remember { mutableStateOf(false) }
+    var viuCartaoProximo by remember { mutableStateOf(false) }
     var pausado by remember { mutableStateOf(false) }
     var telaCheia by remember { mutableStateOf(pedido.telaCheiaInicial) }
     // Controles só ao tocar no vídeo; somem sozinhos sem toque.
@@ -558,20 +582,6 @@ fun PlayerScreen(
         }
     }
 
-    // Vídeo tocando não é inatividade: segura a tela acesa
-    // enquanto toca; pausou ou saiu do player, solta.
-    DisposableEffect(pausado, estado) {
-        val janela = atividade?.window
-        if (!pausado && estado != "terminou") {
-            janela?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            janela?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            janela?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
-
     fun alternarTelaCheia() {
         telaCheia = !telaCheia
         aoTelaCheiaMudou(telaCheia)
@@ -648,6 +658,15 @@ fun PlayerScreen(
                 }
             }
 
+            override fun onVideoSizeChanged(tamanho: VideoSize) {
+                runCatching {
+                    if (motor == Motor.MEDIA3) {
+                        videoLargura = tamanho.width
+                        videoAltura = tamanho.height
+                    }
+                }
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 runCatching {
                     if (motor == Motor.MEDIA3) {
@@ -702,17 +721,65 @@ fun PlayerScreen(
         }
     }
 
-    // Próximo episódio: contagem de 8 s no fim, cancelável.
+    // Próximo episódio automático (v0.2.28): cartão nos últimos
+    // 5 s; quem viu o cartão segue direto no fim, quem pulou para
+    // o fim ganha a contagem de 5 s no cartão de baixo. Desligado
+    // nos Ajustes, nada segue sozinho — só o botão manual.
+    val temProximo = pedido.proximoRotulo != null && aoProximoEpisodio != null
+    val cartaoProximoVisivel = mostrarCartaoProximo(
+        posicaoMs, duracaoMs, temProximo,
+        ajustes.proximoAutomatico, proximoCancelado, pausado,
+    ) && !terminou
+    LaunchedEffect(cartaoProximoVisivel) {
+        if (cartaoProximoVisivel) viuCartaoProximo = true
+    }
     LaunchedEffect(terminou, proximoCancelado) {
-        if (terminou && !proximoCancelado &&
-            pedido.proximoRotulo != null && aoProximoEpisodio != null
+        if (terminou && !proximoCancelado && temProximo &&
+            ajustes.proximoAutomatico
         ) {
-            contagemProximo = 8
-            while (contagemProximo > 0 && !proximoCancelado) {
-                delay(1000)
-                contagemProximo--
+            if (!viuCartaoProximo) {
+                contagemProximo = 5
+                while (contagemProximo > 0 && !proximoCancelado) {
+                    delay(1000)
+                    contagemProximo--
+                }
             }
-            if (!proximoCancelado) aoProximoEpisodio.invoke()
+            if (!proximoCancelado) aoProximoEpisodio?.invoke()
+        }
+    }
+
+    // Pré-resolução do próximo: faltando ~30 s, resolve em
+    // segundo plano a fonte do mesmo áudio (preferindo o mesmo
+    // astro que está tocando) e aquece o cache compartilhado —
+    // episódio curto não espera a cadeia inteira na virada.
+    // Falhar aqui é silencioso: na virada o ciclo tenta de novo
+    // e cai para a próxima fonte do mesmo áudio como hoje.
+    LaunchedEffect(posicaoMs, duracaoMs) {
+        if (!devePreResolverProximo(
+                posicaoMs, duracaoMs,
+                temProximo = pedido.proximoFontes.isNotEmpty(),
+                automatico = ajustes.proximoAutomatico,
+                jaPreResolveu = preResolveuProximo,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        val audioAtual = fonte?.audio
+        val candidatas = pedido.proximoFontes.filter {
+            audioAtual == null || it.audio == audioAtual
+        }
+        val alvo = candidatas.firstOrNull { it.astro == fonte?.astro }
+            ?: candidatas.firstOrNull()
+            ?: return@LaunchedEffect
+        preResolveuProximo = true
+        var mapa = receitas
+        if (!alvo.direta && mapa[alvo.esquema] == null) {
+            mapa = runCatching { aoBuscarReceita(alvo.esquema) }
+                .getOrElse { receitas }
+        }
+        val mapaFinal = mapa
+        withContext(Dispatchers.IO) {
+            runCatching { resolverFonte(alvo, mapaFinal, motorReceita) }
         }
     }
 
@@ -727,6 +794,10 @@ fun PlayerScreen(
                     } else if (motor == Motor.MPV) {
                         posicaoMs = mpv?.posicaoMs() ?: posicaoMs
                         duracaoMs = mpv?.duracaoMs() ?: duracaoMs
+                        mpv?.tamanhoVideo()?.let { (largura, altura) ->
+                            videoLargura = largura
+                            videoAltura = altura
+                        }
                     }
                     if (posicaoMs > 0) {
                         // Estado só grava em disco a cada 5 s de
@@ -781,7 +852,7 @@ fun PlayerScreen(
             }
     }
 
-    LaunchedEffect(resolvida, motor, proporcao) {
+    LaunchedEffect(resolvida, motor) {
         val (indiceResolvido, atual) = resolvida ?: return@LaunchedEffect
         if (indiceResolvido != indiceFonte) return@LaunchedEffect
         val f = fonte ?: return@LaunchedEffect
@@ -809,7 +880,7 @@ fun PlayerScreen(
                 val ok = runCatching {
                     mpv?.tocar(
                         contexto, atual.endereco, atual.cabecalhos, atual.agente,
-                        proporcao, pedido.posicaoInicialMs,
+                        proporcaoAtual, pedido.posicaoInicialMs,
                         tetoAlturaVideo(ajustes.qualidadeMaxima),
                         atual.manifesto,
                     ) ?: false
@@ -818,6 +889,13 @@ fun PlayerScreen(
                 pausado = false
             }
         }
+    }
+
+    // Proporção ao vivo no mpv (Preencher/Ajustar do vertical e
+    // ciclo de proporção): troca sem recarregar o arquivo. No
+    // Media3 quem aplica é o resizeMode do PlayerView, no update.
+    LaunchedEffect(proporcaoAtual, motor) {
+        if (motor == Motor.MPV) mpv?.aplicarProporcao(proporcaoAtual)
     }
 
     // Vigia do play: nunca ficar preto sem aviso. Teto por fonte:
@@ -967,6 +1045,15 @@ fun PlayerScreen(
     val controladorTecladoPlayer = LocalSoftwareKeyboardController.current
     val gerenciadorFocoPlayer = LocalFocusManager.current
     BackHandler {
+        // Cartão do próximo episódio na tela: voltar cancela ele
+        // antes de qualquer outra camada (desenho aprovado).
+        if ((cartaoProximoVisivel ||
+                (terminou && temProximo && !proximoCancelado)) &&
+            ajustes.proximoAutomatico
+        ) {
+            proximoCancelado = true
+            return@BackHandler
+        }
         when (acaoVoltarPlayer(
             painel != null, controlesVisiveis, tecladoAbertoPlayer,
             deitado = deitadoAgora,
@@ -1096,9 +1183,13 @@ fun PlayerScreen(
         // borda): no projetor os controles afastam 20 dp da borda;
         // no celular, zero — a tela é a tela.
         val margemTv = if (ehTv) 20.dp else 0.dp
-        val alturaVideo = alturaVideoEmPeDp(
-            maxWidth.value, maxHeight.value,
-        ).dp
+        // Vertical em pé ganha altura de verdade (a faixa 16:9
+        // espremia o 9:16); deitado já é tela toda.
+        val alturaVideo = if (ehVertical && !deitado) {
+            alturaVideoVerticalEmPeDp(maxWidth.value, maxHeight.value).dp
+        } else {
+            alturaVideoEmPeDp(maxWidth.value, maxHeight.value).dp
+        }
 
         // Vídeo: deitado tela toda; em pé faixa 16:9 no topo.
         Box(
@@ -1130,7 +1221,7 @@ fun PlayerScreen(
                     } else {
                         android.view.View.INVISIBLE
                     }
-                    view.resizeMode = when (proporcao) {
+                    view.resizeMode = when (proporcaoAtual) {
                         "Preencher" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         "Esticar" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1385,6 +1476,151 @@ fun PlayerScreen(
                 ) {
                     Icon(Icones.Play, contentDescription = "Tocar",
                         tint = NightCores.SobreDestaque, modifier = Modifier.size(34.dp))
+                }
+            }
+            // Preencher/Ajustar do vídeo vertical (desenho
+            // aprovado): só aparece em vídeo vertical, com os
+            // controles; escolha lembrada por aparelho. Foco do
+            // controle alcança os dois botões no projetor.
+            if (!emPip && ehVertical && transporteVisivel) {
+                Row(
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(
+                            start = 16.dp + margemTv,
+                            end = 16.dp + margemTv,
+                            bottom = if (deitado && controlesVisiveis) {
+                                150.dp
+                            } else {
+                                58.dp
+                            },
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 44.dp)
+                            .background(
+                                if (preencherVertical) {
+                                    NightCores.Destaque
+                                } else {
+                                    NightCores.Painel.copy(alpha = 0.9f)
+                                },
+                                FormaPilula,
+                            )
+                            .focoDpad(FormaPilula)
+                            .clickable {
+                                preencherVertical = true
+                                ajustes.preencherVertical = true
+                                aoSalvarAjustes()
+                                ultimoToque++
+                            }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Preencher tela",
+                            color = if (preencherVertical) {
+                                NightCores.SobreDestaque
+                            } else {
+                                NightCores.Texto
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 44.dp)
+                            .background(
+                                if (!preencherVertical) {
+                                    NightCores.Destaque
+                                } else {
+                                    NightCores.Painel.copy(alpha = 0.9f)
+                                },
+                                FormaPilula,
+                            )
+                            .focoDpad(FormaPilula)
+                            .clickable {
+                                preencherVertical = false
+                                ajustes.preencherVertical = false
+                                aoSalvarAjustes()
+                                ultimoToque++
+                            }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Ajustar",
+                            color = if (!preencherVertical) {
+                                NightCores.SobreDestaque
+                            } else {
+                                NightCores.Texto
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            // Cartão do próximo episódio nos últimos 5 s (desenho
+            // aprovado): tocar vai agora, ✕ ou voltar cancela.
+            if (!emPip && cartaoProximoVisivel) {
+                val segundos = ((restanteMs(posicaoMs, duracaoMs) + 999) / 1000)
+                    .coerceAtLeast(1)
+                Row(
+                    Modifier.align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp + margemTv,
+                            bottom = if (deitado && controlesVisiveis) {
+                                210.dp
+                            } else if (ehVertical && transporteVisivel) {
+                                112.dp
+                            } else {
+                                58.dp
+                            },
+                        )
+                        .widthIn(max = 320.dp)
+                        .background(
+                            NightCores.Painel.copy(alpha = 0.95f), FormaCard,
+                        )
+                        .border(1.dp, NightCores.Borda, FormaCard)
+                        .focoDpad(FormaCard)
+                        .clickable { aoProximoEpisodio?.invoke() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f, fill = false)) {
+                        Text(
+                            "Próximo episódio em ${segundos}s" +
+                                if (preResolveuProximo) " · já resolvendo" else "",
+                            color = NightCores.Texto,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                        )
+                        Text(
+                            (pedido.proximoRotulo ?: "") +
+                                " · toca pra ir agora",
+                            color = NightCores.TextoSecundario,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        Modifier.size(36.dp)
+                            .focoDpad(CircleShape)
+                            .clickable { proximoCancelado = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "✕",
+                            color = NightCores.Texto,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        )
+                    }
                 }
             }
         }
@@ -1742,7 +1978,9 @@ fun PlayerScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 22.sp,
                     )
-                    TextoSecundario("Começa em $contagemProximo s")
+                    if (ajustes.proximoAutomatico) {
+                        TextoSecundario("Começa em $contagemProximo s")
+                    }
                     Row(
                         Modifier.fillMaxWidth()
                             .background(NightCores.Painel, FormaCard)
@@ -1771,14 +2009,14 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    Box(
+                    if (ajustes.proximoAutomatico) Box(
                         Modifier.fillMaxWidth().height(5.dp)
                             .background(NightCores.Borda, FormaPilula),
                     ) {
                         Box(
                             Modifier
                                 .fillMaxWidth(
-                                    (8 - contagemProximo) / 8f,
+                                    (5 - contagemProximo) / 5f,
                                 )
                                 .height(5.dp)
                                 .background(

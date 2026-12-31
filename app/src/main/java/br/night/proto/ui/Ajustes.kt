@@ -754,6 +754,28 @@ internal fun TelaAjustes(
             }
             item {
                 CartaoInterruptor(
+                    "Próximo episódio automático",
+                    ajustes.proximoAutomatico,
+                    subtitulo = "Pré-resolve a fonte antes de acabar " +
+                        "e segue sozinho; voltar cancela",
+                ) {
+                    ajustes.proximoAutomatico = it
+                    salvar()
+                }
+            }
+            item {
+                CartaoInterruptor(
+                    "Preencher tela no vertical",
+                    ajustes.preencherVertical,
+                    subtitulo = "Vídeo 9:16 preenche a tela cortando " +
+                        "as bordas; desligado mantém o vídeo inteiro",
+                ) {
+                    ajustes.preencherVertical = it
+                    salvar()
+                }
+            }
+            item {
+                CartaoInterruptor(
                     "Reserva automática",
                     ajustes.trocaAutomatica,
                     subtitulo = "Se uma fonte falhar, tenta as outras " +

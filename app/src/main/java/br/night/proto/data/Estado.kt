@@ -88,6 +88,13 @@ class Ajustes(
     /** Endereço do índice de resolvedores (editável nos Ajustes;
      *  vazio = só as receitas do aplicativo, sem baixar nada). */
     enderecoResolvedores: String = ENDERECO_RESOLVEDORES_PADRAO,
+    /** Próximo episódio sozinho no fim, com pré-resolução da
+     *  fonte (v0.2.28). Nasce ligado: era o comportamento de
+     *  sempre; desligar é escolha nova, não mudança escondida. */
+    proximoAutomatico: Boolean = true,
+    /** Preencher a tela em vídeo vertical 9:16 (v0.2.28). Nasce
+     *  DESLIGADO: preencher corta bordas/legenda, só com escolha. */
+    preencherVertical: Boolean = false,
 ) {
     // Observáveis: ligar/desligar reflete na barra e na tela na hora.
     var trocaAutomatica by mutableStateOf(trocaAutomatica)
@@ -108,6 +115,8 @@ class Ajustes(
     var estiloPlayer by mutableStateOf(estiloPlayer)
     var gestosPlayer by mutableStateOf(gestosPlayer)
     var enderecoResolvedores by mutableStateOf(enderecoResolvedores)
+    var proximoAutomatico by mutableStateOf(proximoAutomatico)
+    var preencherVertical by mutableStateOf(preencherVertical)
 }
 
 /**
@@ -241,6 +250,8 @@ class Estado(
                 put("janelaFlutuante", ajustes.janelaFlutuante)
                 put("fontesEpg", ajustes.fontesEpg)
                 put("enderecoResolvedores", ajustes.enderecoResolvedores)
+                put("proximoAutomatico", ajustes.proximoAutomatico)
+                put("preencherVertical", ajustes.preencherVertical)
             })
             raiz.put("ultimoCanal", ultimoCanalChave ?: JSONObject.NULL)
             val tmp = File(arquivo.path + ".tmp")
@@ -344,6 +355,9 @@ fun lerAjustesJson(o: JSONObject): Ajustes = Ajustes(
     } else {
         ENDERECO_RESOLVEDORES_PADRAO
     },
+    // Campos novos (v0.2.28): estado antigo lê com o padrão.
+    proximoAutomatico = o.optBoolean("proximoAutomatico", true),
+    preencherVertical = o.optBoolean("preencherVertical", false),
 )
 
 /** Favoritos/recentes antigos: item quebrado é pulado, o resto fica. */
