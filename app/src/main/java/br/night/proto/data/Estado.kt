@@ -95,6 +95,10 @@ class Ajustes(
     /** Preencher a tela em vídeo vertical 9:16 (v0.2.28). Nasce
      *  DESLIGADO: preencher corta bordas/legenda, só com escolha. */
     preencherVertical: Boolean = false,
+    /** Manter tela acesa com o aplicativo aberto (v0.2.30). Nasce
+     *  LIGADO: a proteção entrava na TV mesmo com o app na frente;
+     *  desligar é escolha de quem quer economizar bateria. */
+    manterTelaAcesa: Boolean = true,
 ) {
     // Observáveis: ligar/desligar reflete na barra e na tela na hora.
     var trocaAutomatica by mutableStateOf(trocaAutomatica)
@@ -117,6 +121,7 @@ class Ajustes(
     var enderecoResolvedores by mutableStateOf(enderecoResolvedores)
     var proximoAutomatico by mutableStateOf(proximoAutomatico)
     var preencherVertical by mutableStateOf(preencherVertical)
+    var manterTelaAcesa by mutableStateOf(manterTelaAcesa)
 }
 
 /**
@@ -252,6 +257,7 @@ class Estado(
                 put("enderecoResolvedores", ajustes.enderecoResolvedores)
                 put("proximoAutomatico", ajustes.proximoAutomatico)
                 put("preencherVertical", ajustes.preencherVertical)
+                put("manterTelaAcesa", ajustes.manterTelaAcesa)
             })
             raiz.put("ultimoCanal", ultimoCanalChave ?: JSONObject.NULL)
             val tmp = File(arquivo.path + ".tmp")
@@ -358,6 +364,7 @@ fun lerAjustesJson(o: JSONObject): Ajustes = Ajustes(
     // Campos novos (v0.2.28): estado antigo lê com o padrão.
     proximoAutomatico = o.optBoolean("proximoAutomatico", true),
     preencherVertical = o.optBoolean("preencherVertical", false),
+    manterTelaAcesa = o.optBoolean("manterTelaAcesa", true),
 )
 
 /** Favoritos/recentes antigos: item quebrado é pulado, o resto fica. */

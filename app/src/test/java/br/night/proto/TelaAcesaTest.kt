@@ -10,17 +10,20 @@ import org.junit.Test
 class TelaAcesaTest {
 
     private fun motivos(
-        tv: Boolean = false,
+        aplicativo: Boolean = false,
         player: Boolean = false,
         lista: Boolean = false,
         programacao: Boolean = false,
         fontes: Boolean = false,
         atualizacao: Boolean = false,
-    ) = motivosTelaAcesa(tv, player, lista, programacao, fontes, atualizacao)
+    ) = motivosTelaAcesa(aplicativo, player, lista, programacao, fontes, atualizacao)
 
     @Test
-    fun tvComAplicativoAbertoSegura() {
-        assertTrue(deveSegurarTelaAcesa(true, motivos(tv = true)))
+    fun aplicativoAbertoSeguraEmQualquerAparelho() {
+        // v0.2.30: sem depender de detecção de TV (Aiwa 32").
+        assertTrue(
+            deveSegurarTelaAcesa(true, motivos(aplicativo = true)),
+        )
     }
 
     @Test
@@ -37,9 +40,28 @@ class TelaAcesaTest {
     }
 
     @Test
-    fun celularParadoNosMenusNaoSegura() {
+    fun ajusteDesligadoParadoNosMenusNaoSegura() {
         assertEquals(emptySet<String>(), motivos())
         assertFalse(deveSegurarTelaAcesa(true, motivos()))
+    }
+
+    @Test
+    fun sincronizacaoSeguraFilmesESeriesSemSoltarNaTroca() {
+        // Motivo "lista" vive do início ao fim da atualização:
+        // etapa de filmes, troca para séries e gravação não
+        // soltam a tela no meio (Aiwa entrou em proteção aqui).
+        for (etapa in listOf("filmes", "troca", "series", "gravar")) {
+            assertTrue(
+                etapa,
+                deveSegurarTelaAcesa(true, motivos(lista = true)),
+            )
+        }
+        // Mesmo com o ajuste do aplicativo desligado.
+        assertTrue(
+            deveSegurarTelaAcesa(
+                true, motivos(aplicativo = false, lista = true),
+            ),
+        )
     }
 
     @Test
@@ -47,7 +69,7 @@ class TelaAcesaTest {
         assertFalse(
             deveSegurarTelaAcesa(
                 false,
-                motivos(tv = true, player = true, lista = true),
+                motivos(aplicativo = true, player = true, lista = true),
             ),
         )
     }

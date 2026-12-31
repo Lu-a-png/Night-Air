@@ -1,0 +1,199 @@
+package br.night.proto
+
+import br.night.proto.data.ArmazemCheckpoint
+import br.night.proto.data.CheckpointLista
+import br.night.proto.data.DecisaoRetomada
+import br.night.proto.data.IndiceNight1
+import br.night.proto.data.VodParser
+import br.night.proto.data.decisaoRetomada
+import br.night.proto.data.fraseRetomada
+import br.night.proto.data.impressaoLista
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Atualização de lista que retoma de onde parou (v0.2.30): sair do
+ * aplicativo no meio — sobretudo na etapa de séries, a mais lenta —
+ * não zera mais.
+ */
+class RetomadaListaTest {
+
+    private val indice = IndiceNight1(
+        versao = "2026-12-31",
+        canaisDeclarados = 1909,
+        filmesDeclarados = 40254,
+        seriesDeclaradas = 12179,
+    )
+
+    @Test
+    fun `sair no meio das series retoma da parte seguinte`() {
+        val impressao = impressaoLista("https://exemplo/", indice)
+        var checkpoint = CheckpointLista(
+            "lista1", impressao, "serie", canaisProntos = true,
+        )
+        // Fez filmes inteiros e 10 partes de séries, saiu do app.
+        for (letra in listOf("23") + ('A'..'Z').map { it.toString() }) {
+            checkpoint = checkpoint.comLetra("filme", letra)
+        }
+        for (letra in listOf("23", "A", "B", "C", "D", "E", "F", "G", "H", "I")) {
+            checkpoint = checkpoint.comLetra("serie", letra)
+        }
+        // Reabriu: mesma lista, mesma impressão -> retoma.
+        assertEquals(
+            DecisaoRetomada.RETOMAR,
+            decisaoRetomada(checkpoint, "lista1", impressao),
+        )
+        val todas = listOf("23") + ('A'..'Z').map { it.toString() }
+        assertEquals(
+            listOf("J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
+                "T", "U", "V", "W", "X", "Y", "Z"),
+            checkpoint.letrasRestantes("serie", todas),
+        )
+        assertTrue(checkpoint.letrasRestantes("filme", todas).isEmpty())
+        assertEquals(
+            "Retomando atualização… séries: parte 11 de 27",
+            fraseRetomada("séries", 11, 27),
+        )
+    }
+
+    @Test
+    fun `sub ponto dentro da parte de series sobrevive ao sair`() {
+        val checkpoint = CheckpointLista(
+            listaId = "lista1",
+            impressao = "abc",
+            etapa = "serie",
+            letrasSerie = setOf("23", "A"),
+            parcialTipo = "serie",
+            parcialLetra = "B",
+            parcialAteOffset = 123456L,
+        )
+        val relido = CheckpointLista.deJson(checkpoint.paraJson())!!
+        assertEquals("serie", relido.parcialTipo)
+        assertEquals("B", relido.parcialLetra)
+        assertEquals(123456L, relido.parcialAteOffset)
+        // Fechar a parte limpa o sub-ponto.
+        val fechado = relido.comLetra("serie", "B")
+        assertNull(fechado.parcialLetra)
+        assertEquals(0L, fechado.parcialAteOffset)
+        assertTrue("B" in fechado.letrasSerie)
+    }
+
+    @Test
+    fun `lista que mudou no meio invalida o checkpoint`() {
+        val antes = impressaoLista("https://exemplo/", indice)
+        val depois = impressaoLista(
+            "https://exemplo/",
+            indice.copy(versao = "2027-01-01", seriesDeclaradas = 12200),
+        )
+        val checkpoint = CheckpointLista("lista1", antes, "serie")
+        assertEquals(
+            DecisaoRetomada.LISTA_MUDOU,
+            decisaoRetomada(checkpoint, "lista1", depois),
+        )
+        assertEquals(
+            DecisaoRetomada.OUTRA_LISTA,
+            decisaoRetomada(checkpoint, "lista2", antes),
+        )
+        assertEquals(
+            DecisaoRetomada.NOVA,
+            decisaoRetomada(null, "lista1", antes),
+        )
+    }
+
+    @Test
+    fun `cancelar e concluir limpam o checkpoint em arquivo`() {
+        val pasta = Files.createTempDirectory("retomada").toFile()
+        try {
+            val armazem = ArmazemCheckpoint(pasta)
+            assertNull(armazem.ler())
+            armazem.salvar(
+                CheckpointLista("lista1", "abc", "serie",
+                    letrasSerie = setOf("A")),
+            )
+            assertEquals(setOf("A"), armazem.ler()!!.letrasSerie)
+            // Cancelar/concluir: limpar some com ele.
+            armazem.limpar()
+            assertNull(armazem.ler())
+            assertTrue(
+                pasta.listFiles().orEmpty()
+                    .none { it.name.contains("retomada") },
+            )
+        } finally {
+            pasta.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `contagem de importacao igual ao parse completo`() {
+        val linhas = listOf(
+            "@serie",
+            "titulo: Série Exemplo",
+            "ano: 2020",
+            "genero: Drama",
+            "ep: 1x1 | fonte://a | dub",
+            "ep: 1x1 | fonte://b | dub",
+            "ep: 1x2 | fonte://a | dub",
+            "ep: 2x1 | fonte://a | dub",
+            "ep: invalido sem separador",
+            "ep: 3x1 |  | dub",
+            "@fim",
+        )
+        val completo = VodParser.parseBloco(
+            linhas.joinToString("\n"), "serie",
+        )!!
+        val contagem = VodParser.parseLinhasImportacao(linhas, "serie")!!
+        assertEquals(completo.titulo.nFontes, contagem.titulo.nFontes)
+        assertEquals(
+            completo.titulo.nEpisodios, contagem.titulo.nEpisodios,
+        )
+        assertEquals(
+            completo.titulo.nTemporadas, contagem.titulo.nTemporadas,
+        )
+        assertEquals(4, contagem.titulo.nFontes)
+        assertEquals(3, contagem.titulo.nEpisodios)
+        assertEquals(2, contagem.titulo.nTemporadas)
+        assertTrue(contagem.episodios.isEmpty())
+    }
+
+    @Test
+    fun `contagem com fonte serie e grade igual ao completo`() {
+        val linhas = listOf(
+            "@serie",
+            "titulo: Série Grade",
+            "genero: Animação",
+            "temporadas: 1:3, 2:2",
+            "fonte-serie: fonte://x | dub",
+            "fonte-serie: fonte://y | leg",
+            "@fim",
+        )
+        val completo = VodParser.parseBloco(
+            linhas.joinToString("\n"), "serie",
+        )!!
+        val contagem = VodParser.parseLinhasImportacao(linhas, "serie")!!
+        assertEquals(completo.titulo.nFontes, contagem.titulo.nFontes)
+        assertEquals(10, contagem.titulo.nFontes)
+        assertEquals(
+            completo.titulo.nEpisodios, contagem.titulo.nEpisodios,
+        )
+        assertEquals(5, contagem.titulo.nEpisodios)
+        assertEquals(2, contagem.titulo.nTemporadas)
+    }
+
+    @Test
+    fun `grade sozinha sem fonte nao vira episodio`() {
+        val linhas = listOf(
+            "@serie",
+            "titulo: Sem Fonte",
+            "temporadas: 1:10",
+            "@fim",
+        )
+        assertNull(VodParser.parseLinhasImportacao(linhas, "serie"))
+        assertNull(
+            VodParser.parseBloco(linhas.joinToString("\n"), "serie"),
+        )
+    }
+}

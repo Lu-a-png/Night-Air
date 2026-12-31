@@ -163,10 +163,26 @@ fun lembrarEhTv(): Boolean {
  * Ponte da tela acesa: cada motivo vivo (TV aberta, player,
  * sincronização, programação, fontes, download) entra com um nome
  * e sai quando termina; a janela segura a tela enquanto houver
- * pelo menos um. Sem permissão nova: FLAG_KEEP_SCREEN_ON basta.
+ * pelo menos um: flag da janela + keepScreenOn da view + trava
+ * de tela (WAKE_LOCK), tudo soltando ao sair do aplicativo.
  */
 object PonteTelaAcesa {
     private val motivos = mutableSetOf<String>()
+    private var emPrimeiroPlano = true
+    private var travaTela: android.os.PowerManager.WakeLock? = null
+
+    /** Activity de verdade por trás de qualquer ContextWrapper. */
+    private fun atividadeDe(
+        contexto: android.content.Context,
+    ): android.app.Activity? {
+        var atual: android.content.Context? = contexto
+        while (atual != null) {
+            if (atual is android.app.Activity) return atual
+            atual = (atual as? android.content.ContextWrapper)
+                ?.baseContext
+        }
+        return null
+    }
 
     @Synchronized
     fun definir(contexto: android.content.Context, motivo: String, ativo: Boolean) {
@@ -174,20 +190,25 @@ object PonteTelaAcesa {
         aplicar(contexto)
     }
 
+    /** Voltou ao primeiro plano/foco: reaplica o que estiver vivo. */
     @Synchronized
-    fun reaplicar(contexto: android.content.Context) = aplicar(contexto)
+    fun reaplicar(contexto: android.content.Context) {
+        emPrimeiroPlano = true
+        aplicar(contexto)
+    }
 
     @Synchronized
     fun soltarJanela(contexto: android.content.Context) {
-        val act = contexto as? android.app.Activity ?: return
-        act.window.clearFlags(
-            android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-        )
+        emPrimeiroPlano = false
+        aplicar(contexto)
     }
 
     private fun aplicar(contexto: android.content.Context) {
-        val act = contexto as? android.app.Activity ?: return
-        if (br.night.proto.data.deveSegurarTelaAcesa(true, motivos.toSet())) {
+        val act = atividadeDe(contexto) ?: return
+        val segurar = br.night.proto.data.deveSegurarTelaAcesa(
+            emPrimeiroPlano, motivos.toSet(),
+        )
+        if (segurar) {
             act.window.addFlags(
                 android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             )
@@ -195,6 +216,31 @@ object PonteTelaAcesa {
             act.window.clearFlags(
                 android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             )
+        }
+        // Reforços (TV Aiwa entrou em proteção durante a
+        // sincronização mesmo com o motivo registrado): o
+        // keepScreenOn da própria view e uma trava de tela do
+        // sistema enquanto houver motivo em primeiro plano.
+        // Solta junto ao sair/minimizar — nada segura fora do app.
+        runCatching { act.window.decorView.keepScreenOn = segurar }
+        runCatching {
+            if (segurar) {
+                if (travaTela?.isHeld != true) {
+                    val energia = act.getSystemService(
+                        android.content.Context.POWER_SERVICE,
+                    ) as android.os.PowerManager
+                    @Suppress("DEPRECATION")
+                    travaTela = energia.newWakeLock(
+                        android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
+                        "NightAir:tela-acesa",
+                    ).apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }
+            } else if (travaTela?.isHeld == true) {
+                travaTela?.release()
+            }
         }
     }
 }

@@ -67,6 +67,24 @@ object VodParser {
         return emitidos
     }
 
+    /**
+     * Parse de importação: mesmas contagens e validade do bloco
+     * completo, mas sem montar a lista de episódios. Na importação
+     * de séries são ~974 mil linhas ep: que só serviam para contar
+     * fontes/episódios/temporadas — montar objeto por linha era o
+     * custo escondido da etapa mais lenta. Episódio de verdade é
+     * relido do cache em disco ao abrir a série (parseBloco).
+     */
+    fun parseLinhasImportacao(linhas: List<String>, tipo: String): BlocoVod? {
+        val acumulador = Acumulador(tipo, "", "", contagem = true)
+        var bloco: BlocoVod? = null
+        for (linha in linhas) {
+            acumulador.linha(linha)?.let { bloco = it }
+        }
+        acumulador.fechar()?.let { bloco = it }
+        return bloco
+    }
+
     /** Parseia o texto de um único bloco (série relida do cache por offset). */
     fun parseBloco(texto: String, tipo: String): BlocoVod? {
         val acumulador = Acumulador(tipo, "", "")
@@ -123,7 +141,13 @@ object VodParser {
         private val tipo: String,
         private val letra: String,
         private val arquivo: String,
+        private val contagem: Boolean = false,
     ) {
+        // Contagem de importação: episódios únicos codificados num
+        // Long (temporada<<32|episódio), sem objeto por linha ep:.
+        private var epContados = 0
+        private val epUnicos = HashSet<Long>()
+        private var fontesSerieContadas = 0
         private var dentro = false
         private var titulo: String? = null
         private var ano: Int? = null
@@ -160,10 +184,20 @@ object VodParser {
                         "colecao", "coleção" ->
                             valor.takeIf { it.isNotBlank() }?.let { colecoes += it }
                         "fonte" -> Night1Parser.parseFonte(valor)?.let { fontes += it }
-                        "ep" -> parseEp(valor)?.let { episodios += it }
+                        "ep" -> if (contagem) contarEp(valor)
+                            else parseEp(valor)?.let { episodios += it }
                         // 1 linha por série: app monta temporada/episódio.
-                        "fonte-serie" ->
-                            Night1Parser.parseFonte(valor)?.let { fontesSerie += it }
+                        "fonte-serie" -> if (contagem) {
+                            // Validade igual à do parseFonte: endereço
+                            // não vazio antes do primeiro separador.
+                            if (valor.substringBefore('|').isNotBlank()) {
+                                fontesSerieContadas++
+                            }
+                        } else {
+                            Night1Parser.parseFonte(valor)?.let {
+                                fontesSerie += it
+                            }
+                        }
                         // Grade da série: 1:12, 2:10 (descoberta de episódios).
                         "temporadas" -> grade += parseGrade(valor)
                         // chave futura: ignorada
@@ -174,8 +208,27 @@ object VodParser {
             }
         }
 
+        /** Conta uma linha ep: sem montar objeto; validade igual à
+         *  do parseEp (TxE válido e endereço não vazio). */
+        private fun contarEp(valor: String) {
+            val sep = valor.indexOf('|')
+            if (sep < 0) return
+            val endereco = valor.substring(sep + 1)
+                .substringBefore('|').trim()
+            if (endereco.isEmpty()) return
+            val txe = valor.substring(0, sep).trim().lowercase()
+            val x = txe.indexOf('x')
+            if (x < 0) return
+            val temporada = txe.substring(0, x).trim().toIntOrNull() ?: return
+            val episodio = txe.substring(x + 1).trim().toIntOrNull() ?: return
+            epContados++
+            epUnicos += (temporada.toLong() shl 32) or
+                (episodio.toLong() and 0xFFFFFFFFL)
+        }
+
         fun fechar(): BlocoVod? {
             val t = titulo?.takeIf { it.isNotBlank() }
+            if (contagem) return fecharContagem(t)
             // fonte-serie expande nos episódios conhecidos do bloco
             // (linhas ep: + grade temporadas:), depois das fontes
             // próprias — mesmo desenho/limite do Night TV: sem episódio
@@ -222,6 +275,71 @@ object VodParser {
             titulo = null; ano = null; generos = null; capa = null; sinopse = null
             colecoes.clear(); fontes.clear(); episodios.clear()
             fontesSerie.clear(); grade.clear()
+            epContados = 0; epUnicos.clear(); fontesSerieContadas = 0
+            return bloco
+        }
+
+        /** Fecho da contagem: mesmos números do bloco completo. */
+        private fun fecharContagem(t: String?): BlocoVod? {
+            val conhecidos = HashSet(epUnicos)
+            for ((temp, num) in grade) {
+                conhecidos += (temp.toLong() shl 32) or
+                    (num.toLong() and 0xFFFFFFFFL)
+            }
+            val nFontesSerie = epContados +
+                fontesSerieContadas * conhecidos.size
+            // Sem fonte-serie, grade sozinha não vira episódio (igual
+            // ao bloco completo); com fonte-serie, conhecidos manda.
+            val unicos = if (fontesSerieContadas > 0) {
+                conhecidos
+            } else {
+                epUnicos
+            }
+            val valido = dentro && t != null &&
+                if (tipo == "serie") nFontesSerie > 0
+                else fontes.isNotEmpty()
+            val bloco = if (valido) {
+                BlocoVod(
+                    titulo = TituloVod(
+                        tipo = tipo,
+                        titulo = t!!,
+                        ano = ano,
+                        categoria = Genero.categoria(generos),
+                        generos = generos?.takeIf { it.isNotBlank() },
+                        capa = capa,
+                        sinopse = sinopseValida(sinopse),
+                        letra = letra,
+                        arquivo = arquivo,
+                        nFontes = if (tipo == "serie") {
+                            nFontesSerie
+                        } else {
+                            fontes.size
+                        },
+                        nEpisodios = if (tipo == "serie") {
+                            unicos.size
+                        } else {
+                            null
+                        },
+                        nTemporadas = if (tipo == "serie") {
+                            unicos.map { (it shr 32).toInt() }
+                                .distinct().size
+                        } else {
+                            null
+                        },
+                    ),
+                    fontes = fontes.toList(),
+                    episodios = emptyList(),
+                    colecoes = colecoes.toList(),
+                )
+            } else {
+                null
+            }
+            dentro = false
+            titulo = null; ano = null; generos = null; capa = null
+            sinopse = null
+            colecoes.clear(); fontes.clear(); episodios.clear()
+            fontesSerie.clear(); grade.clear()
+            epContados = 0; epUnicos.clear(); fontesSerieContadas = 0
             return bloco
         }
     }

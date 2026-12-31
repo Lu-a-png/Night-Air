@@ -132,6 +132,14 @@ class MainActivity : ComponentActivity() {
         PonteTelaAcesa.reaplicar(this)
     }
 
+    override fun onWindowFocusChanged(temFoco: Boolean) {
+        super.onWindowFocusChanged(temFoco)
+        // Diálogo/banner do sistema da TV pode tirar o foco sem
+        // pausar; ao voltar o foco, reaplica a tela acesa do
+        // motivo vivo (sincronização/player/aplicativo).
+        if (temFoco) PonteTelaAcesa.reaplicar(this)
+    }
+
     override fun onPause() {
         // Saiu/minimizou: solta a tela na hora — a proteção do
         // aparelho volta a poder entrar fora do aplicativo.

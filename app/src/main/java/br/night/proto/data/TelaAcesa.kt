@@ -5,23 +5,23 @@ package br.night.proto.data
  * com o aplicativo aberto, no vídeo e principalmente atualizando
  * as listas — não havia FLAG_KEEP_SCREEN_ON em lugar nenhum.
  *
- * Regra: segura enquanto o aplicativo está em primeiro plano e
- * houver um motivo vivo — aparelho de TV/projetor com o aplicativo
- * aberto, player aberto, ou trabalho longo rodando (sincronizar
- * lista, baixar programação, atualizar fontes, baixar atualização).
- * No celular parado nos menus não segura; ao sair/minimizar o
- * motivo continua registrado mas a janela solta a tela, e ao
- * voltar reaplica se o motivo ainda existir.
+ * Regra (reforçada na v0.2.30): a TV Aiwa de 32" do Williams
+ * entrou em proteção mesmo com a detecção de TV da v0.2.29 — não
+ * depender de detecção: com o ajuste "Manter tela acesa" ligado
+ * (nasce ligado), o aplicativo em primeiro plano segura a tela em
+ * qualquer aparelho. Player aberto e trabalho longo seguram
+ * sempre. Ao sair/minimizar a janela solta a tela, e ao voltar
+ * reaplica se o motivo ainda existir.
  */
 fun motivosTelaAcesa(
-    aparelhoTv: Boolean,
+    aplicativoAberto: Boolean,
     playerAberto: Boolean,
     sincronizandoLista: Boolean,
     baixandoProgramacao: Boolean,
     atualizandoFontes: Boolean,
     baixandoAtualizacao: Boolean,
 ): Set<String> = buildSet {
-    if (aparelhoTv) add("tv")
+    if (aplicativoAberto) add("aplicativo")
     if (playerAberto) add("player")
     if (sincronizandoLista) add("lista")
     if (baixandoProgramacao) add("programacao")

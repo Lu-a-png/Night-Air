@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import br.night.proto.data.Canal
 import br.night.proto.data.CarregadorEpg
 import br.night.proto.data.GuiaEpg
+import br.night.proto.data.CancelamentoLista
 import br.night.proto.data.Catalogo
 import br.night.proto.data.Estado
 import br.night.proto.data.Fonte
@@ -97,7 +98,9 @@ import br.night.proto.data.acaoVoltar
 import br.night.proto.data.ordenarFontes
 import br.night.proto.data.posicaoRetomarMs
 import br.night.proto.data.textoFaltam
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -105,6 +108,16 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Escopo da atualização de lista fora da composição (v0.2.30):
+ * sair da tela ou recriar a Activity não cancela a sincronização;
+ * se o processo morrer, o checkpoint retoma ao reabrir. Sem
+ * serviço em primeiro plano nem permissão nova — o projetor de
+ * 1 GB não paga esse custo.
+ */
+private val escopoAtualizacaoLista =
+    CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
 private val ABAS = listOf(
     Icones.Inicio to "Início",
@@ -272,10 +285,12 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
         var guiaEpg by remember { mutableStateOf<GuiaEpg?>(null) }
         var avisoEpg by remember { mutableStateOf<String?>(null) }
         var carregandoEpg by remember { mutableStateOf(false) }
-        // Tela acesa (v0.2.29): TV/projetor com o aplicativo
-        // aberto, player aberto, lista sincronizando e programação
-        // baixando seguram a tela; no celular parado, não.
-        SegurarTelaAcesa("tv", lembrarEhTv())
+        // Tela acesa (v0.2.30): aplicativo aberto segura em
+        // qualquer aparelho pelo ajuste (a detecção de TV não
+        // pegou a Aiwa); player, lista e programação sempre.
+        SegurarTelaAcesa(
+            "aplicativo", estado.ajustes.manterTelaAcesa,
+        )
         SegurarTelaAcesa("player", pedido != null)
         SegurarTelaAcesa("lista", progressoLista.value.isNotEmpty())
         SegurarTelaAcesa("programacao", carregandoEpg)
@@ -444,11 +459,26 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             )
         }
 
-        fun importarLista(lista: ListaInfo) {
+        fun cancelarAtualizacaoLista(lista: ListaInfo) {
+            if (!progressoLista.value.containsKey(lista.id)) return
+            catalogo.pedirCancelamento(lista.id)
+            progressoLista.value =
+                progressoLista.value + (lista.id to "Cancelando…")
+        }
+
+        fun importarLista(
+            lista: ListaInfo,
+            retomandoAutomatico: Boolean = false,
+        ) {
             if (progressoLista.value.containsKey(lista.id)) return
             erroLista.value = erroLista.value - lista.id
-            progressoLista.value = progressoLista.value + (lista.id to "Importando…")
-            escopo.launch {
+            progressoLista.value = progressoLista.value + (lista.id to
+                if (retomandoAutomatico) {
+                    "Retomando atualização…"
+                } else {
+                    "Importando…"
+                })
+            escopoAtualizacaoLista.launch {
                 val resultado = withContext(Dispatchers.IO) {
                     runCatching {
                         val indice = catalogo.lerIndice(lista.link)
@@ -456,9 +486,29 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         val temVod = indice.filmesDeclarados != null ||
                             indice.seriesDeclaradas != null
                         check(temCanais || temVod) { "lista sem canais nem filmes/séries" }
+                        val (checkpoint, retomando) =
+                            catalogo.prepararAtualizacao(
+                                lista.id, lista.link, indice,
+                            ) { texto ->
+                                escopoAtualizacaoLista.launch {
+                                    progressoLista.value =
+                                        progressoLista.value +
+                                            (lista.id to texto)
+                                }
+                            }
+                        if (retomando) {
+                            withContext(Dispatchers.Main) {
+                                progressoLista.value =
+                                    progressoLista.value +
+                                        (lista.id to
+                                            "Retomando atualização…")
+                            }
+                        }
                         var contagens = mutableListOf<String>()
                         if (temCanais) {
-                            val r = catalogo.importarCanais(lista.link)
+                            val r = catalogo.importarCanais(
+                                lista.link, lista.id, checkpoint,
+                            )
                             withContext(Dispatchers.Main) { canais = r }
                             contagens += "${formatarNumero(r.canais.size)} canais"
                             lista.versao = r.versao
@@ -475,6 +525,9 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                                 aoFilmesProntos = {
                                     escopo.launch(Dispatchers.Main) { vodVersao++ }
                                 },
+                                listaId = lista.id,
+                                checkpoint = checkpoint,
+                                retomando = retomando,
                             )
                             contagens += "${formatarNumero(r.filmes)} filmes · ${formatarNumero(r.series)} séries"
                             lista.versao = r.versao
@@ -486,6 +539,10 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         }
                         lista.contagem = contagens.joinToString(" · ")
                         lista.importadoEm = System.currentTimeMillis()
+                        // Lista trocou: checkpoint cumprido, limpa
+                        // antes dos resolvedores (falha deles não
+                        // ressuscita a atualização).
+                        catalogo.concluirAtualizacao(lista.id)
                         // Resolvedores desacoplados da lista: a linha
                         // `resolvedores:` dela sobrescreve o padrão
                         // dos Ajustes só para esta lista; sem linha,
@@ -517,9 +574,19 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                     estado.salvar()
                     vodVersao++
                     refrescar()
-                }.onFailure {
-                    erroLista.value = erroLista.value +
-                        (lista.id to "Não consegui importar. Toque em Atualizar para tentar de novo.")
+                }.onFailure { falha ->
+                    if (falha is CancelamentoLista) {
+                        // Cancelar pela pessoa limpa o checkpoint;
+                        // a lista vigente continua como estava.
+                        withContext(Dispatchers.IO) {
+                            catalogo.cancelarRetomada(lista.id)
+                        }
+                    } else {
+                        erroLista.value = erroLista.value +
+                            (lista.id to
+                                "Não consegui importar. Toque em " +
+                                "Atualizar para retomar de onde parou.")
+                    }
                     refrescar()
                 }
             }
@@ -565,6 +632,27 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                     }
                 }
                 recarregarReceitas()
+            }
+            // Atualização interrompida (saiu do aplicativo no
+            // meio): retoma sozinha de onde parou, antes de
+            // qualquer importação automática nova.
+            val pendente = runCatching {
+                withContext(Dispatchers.IO) {
+                    catalogo.checkpointPendente()
+                }
+            }.getOrNull()
+            if (pendente != null) {
+                val listaPendente = estado.listas
+                    .firstOrNull { it.id == pendente.listaId }
+                if (listaPendente != null) {
+                    importarLista(listaPendente, retomandoAutomatico = true)
+                    return@LaunchedEffect
+                }
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        catalogo.cancelarRetomada(pendente.listaId)
+                    }
+                }
             }
             // Primeira abertura: importa as listas padrão (canais, depois
             // filmes/séries com filmes navegáveis primeiro).
@@ -979,6 +1067,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                     progresso = progressoLista.value,
                     erros = erroLista.value,
                     aoImportar = { importarLista(it) },
+                    aoCancelar = { cancelarAtualizacaoLista(it) },
                     aoMudar = { refrescar() },
                     aoVerConteudo = { lista ->
                         aba = 0
@@ -996,6 +1085,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                     avisoEpg = avisoEpg,
                     carregandoEpg = carregandoEpg,
                     aoImportarLista = { importarLista(it) },
+                    aoCancelarLista = { cancelarAtualizacaoLista(it) },
                     aoVerConteudo = { lista ->
                         aba = 0
                         secao = if (lista.tipo == "vod") 1 else 0
@@ -2468,6 +2558,7 @@ internal fun TelaListas(
     progresso: Map<String, String>,
     erros: Map<String, String>,
     aoImportar: (ListaInfo) -> Unit,
+    aoCancelar: (ListaInfo) -> Unit,
     aoMudar: () -> Unit,
     aoVerConteudo: (ListaInfo) -> Unit,
 ) {
@@ -2589,6 +2680,16 @@ internal fun TelaListas(
                         }
                         progresso[lista.id]?.let {
                             Text(it, color = NightCores.Destaque, fontSize = 13.sp)
+                            Text(
+                                "Cancelar atualização",
+                                color = NightCores.TextoSecundario,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .focoDpad(FormaPilula)
+                                    .clickable { aoCancelar(lista) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
                         }
                         erros[lista.id]?.let {
                             Text(

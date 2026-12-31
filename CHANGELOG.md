@@ -5,6 +5,7 @@ A versão mais recente fica no topo.
 
 | Versão | Destaque |
 | --- | --- |
+| [0.2.30](changelog/0.2.30.md) | Atualização de lista que retoma de onde parou e tela acesa reforçada |
 | [0.2.29](changelog/0.2.29.md) | Tela acesa na televisão, no vídeo e atualizando as listas |
 | [0.2.28](changelog/0.2.28.md) | Vídeo vertical, próximo episódio automático e redirecionamento no motor |
 | [0.2.27](changelog/0.2.27.md) | Motivo visível no teste de fontes e ícone novo |

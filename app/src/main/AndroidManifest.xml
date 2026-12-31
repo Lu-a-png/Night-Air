@@ -6,6 +6,9 @@
     <uses-sdk tools:overrideLibrary="dev.jdtech.mpv" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Tela acesa com o aplicativo aberto/atualizando listas:
+         trava solta ao sair do aplicativo. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Baixar e atualizar pelo próprio app (Sobre): o instalador
          do Android continua pedindo a confirmação dele. -->

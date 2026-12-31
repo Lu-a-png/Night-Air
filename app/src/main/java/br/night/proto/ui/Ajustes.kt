@@ -128,6 +128,7 @@ internal fun TelaAjustes(
     avisoEpg: String?,
     carregandoEpg: Boolean,
     aoImportarLista: (ListaInfo) -> Unit,
+    aoCancelarLista: (ListaInfo) -> Unit,
     aoVerConteudo: (ListaInfo) -> Unit,
     /** Pede carga do EPG ao pai; forcar ignora o cache de 6 h. */
     aoPedirEpg: (Boolean) -> Unit,
@@ -765,6 +766,17 @@ internal fun TelaAjustes(
             }
             item {
                 CartaoInterruptor(
+                    "Manter tela acesa",
+                    ajustes.manterTelaAcesa,
+                    subtitulo = "Com o aplicativo aberto, a proteção " +
+                        "de tela não entra",
+                ) {
+                    ajustes.manterTelaAcesa = it
+                    salvar()
+                }
+            }
+            item {
+                CartaoInterruptor(
                     "Preencher tela no vertical",
                     ajustes.preencherVertical,
                     subtitulo = "Vídeo 9:16 preenche a tela cortando " +
@@ -865,6 +877,18 @@ internal fun TelaAjustes(
                     }
                     erroLista[lista.id]?.let { texto ->
                         Text(texto, color = CorErro, fontSize = 13.sp)
+                    }
+                    if (atualizando) {
+                        Text(
+                            "Cancelar atualização",
+                            color = NightCores.TextoSecundario,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .focoDpad(FormaPilula)
+                                .clickable { aoCancelarLista(lista) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
                     }
                     Text(
                         if (atualizando) "Atualizando…" else "Atualizar agora",
