@@ -1417,6 +1417,7 @@ internal fun TelaAjustes(
             mutableStateOf<List<EstadoFonteResolvedor>>(emptyList())
         }
         var atualizando by remember { mutableStateOf(false) }
+        SegurarTelaAcesa("fontes", atualizando)
         var resultado by remember { mutableStateOf<String?>(null) }
         var resultadoErro by remember { mutableStateOf(false) }
         var textoEndereco by remember(subpagina) {
@@ -1751,6 +1752,7 @@ internal fun TelaAjustes(
             mutableStateOf<AssetAtualizacao?>(null)
         }
         var baixando by remember { mutableStateOf(false) }
+        SegurarTelaAcesa("atualizacao", baixando)
         var progressoDownload by remember { mutableIntStateOf(0) }
         var erroDownload by remember { mutableStateOf<String?>(null) }
         var faltaPermissao by remember { mutableStateOf(false) }

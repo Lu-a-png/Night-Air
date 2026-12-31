@@ -272,6 +272,14 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
         var guiaEpg by remember { mutableStateOf<GuiaEpg?>(null) }
         var avisoEpg by remember { mutableStateOf<String?>(null) }
         var carregandoEpg by remember { mutableStateOf(false) }
+        // Tela acesa (v0.2.29): TV/projetor com o aplicativo
+        // aberto, player aberto, lista sincronizando e programação
+        // baixando seguram a tela; no celular parado, não.
+        SegurarTelaAcesa("tv", lembrarEhTv())
+        SegurarTelaAcesa("player", pedido != null)
+        SegurarTelaAcesa("lista", progressoLista.value.isNotEmpty())
+        SegurarTelaAcesa("programacao", carregandoEpg)
+
         var fontesEpgEstado by remember {
             mutableStateOf<List<CarregadorEpg.EstadoFonteEpg>>(emptyList())
         }

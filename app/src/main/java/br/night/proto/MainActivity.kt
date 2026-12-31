@@ -20,6 +20,7 @@ import br.night.proto.data.MarcadorSessao
 import br.night.proto.data.RegistroErro
 import br.night.proto.data.SessaoAnterior
 import br.night.proto.ui.NightProtoApp
+import br.night.proto.ui.PonteTelaAcesa
 
 /** Ponte simples: o player liga quando o ajuste de janela flutuante está on. */
 object PonteJanelaFlutuante {
@@ -122,6 +123,20 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent { NightProtoApp(sessaoAnterior) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Voltou ao primeiro plano: reaplica a tela acesa se algum
+        // motivo (TV aberta, player, sincronização) segue vivo.
+        PonteTelaAcesa.reaplicar(this)
+    }
+
+    override fun onPause() {
+        // Saiu/minimizou: solta a tela na hora — a proteção do
+        // aparelho volta a poder entrar fora do aplicativo.
+        PonteTelaAcesa.soltarJanela(this)
+        super.onPause()
     }
 
     override fun onPictureInPictureModeChanged(

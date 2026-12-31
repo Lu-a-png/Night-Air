@@ -160,6 +160,58 @@ fun lembrarEhTv(): Boolean {
 }
 
 /**
+ * Ponte da tela acesa: cada motivo vivo (TV aberta, player,
+ * sincronização, programação, fontes, download) entra com um nome
+ * e sai quando termina; a janela segura a tela enquanto houver
+ * pelo menos um. Sem permissão nova: FLAG_KEEP_SCREEN_ON basta.
+ */
+object PonteTelaAcesa {
+    private val motivos = mutableSetOf<String>()
+
+    @Synchronized
+    fun definir(contexto: android.content.Context, motivo: String, ativo: Boolean) {
+        if (ativo) motivos.add(motivo) else motivos.remove(motivo)
+        aplicar(contexto)
+    }
+
+    @Synchronized
+    fun reaplicar(contexto: android.content.Context) = aplicar(contexto)
+
+    @Synchronized
+    fun soltarJanela(contexto: android.content.Context) {
+        val act = contexto as? android.app.Activity ?: return
+        act.window.clearFlags(
+            android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+        )
+    }
+
+    private fun aplicar(contexto: android.content.Context) {
+        val act = contexto as? android.app.Activity ?: return
+        if (br.night.proto.data.deveSegurarTelaAcesa(true, motivos.toSet())) {
+            act.window.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            )
+        } else {
+            act.window.clearFlags(
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            )
+        }
+    }
+}
+
+/** Segura a tela acesa enquanto [ativo], soltando ao sair da tela. */
+@androidx.compose.runtime.Composable
+fun SegurarTelaAcesa(motivo: String, ativo: Boolean) {
+    val contexto = LocalContext.current
+    androidx.compose.runtime.DisposableEffect(motivo, ativo) {
+        PonteTelaAcesa.definir(contexto, motivo, ativo)
+        onDispose {
+            if (ativo) PonteTelaAcesa.definir(contexto, motivo, false)
+        }
+    }
+}
+
+/**
  * Pede o foco para este item quando [condicao] vira verdadeira
  * (abrir a tela, trocar de seção, voltar de um painel). Não rouba
  * de novo enquanto a condição continua verdadeira: só dispara na
