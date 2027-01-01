@@ -63,14 +63,36 @@ class Catalogo(contexto: Context) {
     }
 
     private fun apagarTemporarios() {
-        File(pasta, "filme.tmp.db").delete()
-        File(pasta, "serie.tmp.db").delete()
+        // Todos os temporários, inclusive os de nome único da
+        // autocura e os acompanhantes -journal/-wal/-shm.
+        pasta.listFiles().orEmpty()
+            .filter {
+                it.name.matches(
+                    Regex("(filme|serie)\\.tmp[-A-Za-z0-9]*\\.db.*"),
+                )
+            }
+            .forEach { it.delete() }
         File(pasta, "series-cache.tmp").deleteRecursively()
         File(pasta, "canais.tmp.txt").delete()
     }
 
+    private fun tamanhoTemporarios(): Long =
+        pasta.listFiles().orEmpty()
+            .filter {
+                it.name.matches(
+                    Regex("(filme|serie)\\.tmp[-A-Za-z0-9]*\\.db"),
+                )
+            }
+            .sumOf { it.length() }
+
     /** Restos de troca interrompida não ocupam o pico à toa. */
     private fun apagarVelhos() {
+        // Troca interrompida: `.old` pode ser a única cópia do
+        // vigente — recupera antes de limpar resto (v0.2.33).
+        recuperarTrocaInterrompida(arquivoDb("filme"))
+        recuperarTrocaInterrompida(arquivoDb("serie"))
+        recuperarTrocaInterrompida(File(pasta, "canais.txt"))
+        recuperarTrocaInterrompida(pastaCacheSeries())
         File(pasta, "filme.db.old").delete()
         File(pasta, "serie.db.old").delete()
         File(pasta, "canais.txt.old").delete()
@@ -102,10 +124,7 @@ class Catalogo(contexto: Context) {
             tamanhoDe(arquivoDb("serie")) +
             tamanhoDe(pastaCacheSeries()) +
             tamanhoDe(File(pasta, "canais.txt"))
-        val temporario = (if (soSeries) 0L else {
-            tamanhoDe(File(pasta, "filme.tmp.db"))
-        }) +
-            tamanhoDe(File(pasta, "serie.tmp.db")) +
+        val temporario = tamanhoTemporarios() +
             tamanhoDe(File(pasta, "series-cache.tmp"))
         val necessario = espacoAdicionalNecessario(
             vigente, temporario,
@@ -286,7 +305,8 @@ class Catalogo(contexto: Context) {
             soSeries = atual.etapa in setOf("serie", "serie-pronto"),
         )
         val filmes = if (atual.etapa in setOf("serie", "serie-pronto") &&
-            !File(pasta, "filme.tmp.db").exists() && total("filme") > 0
+            !File(pasta, atual.tmpDe("filme")).exists() &&
+            total("filme") > 0
         ) {
             // Filmes já trocaram antes da interrupção: não rebaixa.
             progresso("Retomando atualização… filmes já prontos")
@@ -346,27 +366,34 @@ class Catalogo(contexto: Context) {
         aviso: (String) -> Unit = {},
         progresso: (Int, Int) -> Unit,
     ): Int {
+        val nomeTipo = if (tipo == "filme") "filmes" else "séries"
         return try {
             importarTipoUmaVez(
                 base, tipo, versao, checkpointInicial, listaId, progresso,
             )
-        } catch (e: SQLiteException) {
+        } catch (e: Exception) {
+            if (e is CancelamentoLista) throw e
+            if (causaGravacao(e) == null) throw e
             if (!gravacaoCuravelRefazendo(e)) {
-                // Espaço de verdade: refazer não cura e só repete
-                // a falha; nomeia com quanto liberar.
-                throw EtapaAtualizacaoException(
-                    if (tipo == "filme") "filmes" else "séries", e,
-                )
+                throw EtapaAtualizacaoException(nomeTipo, e)
             }
+            // Autocura com nome ÚNICO (v0.2.33): apagar o
+            // temporário danificado pode falhar em silêncio
+            // (aberto/travado/acompanhante -journal preso) e
+            // reabrir o mesmo nome repetia a falha em loop.
             aviso(
-                "Arquivo temporário de " +
-                    (if (tipo == "filme") "filmes" else "séries") +
-                    " com problema; recomeçando esta etapa…",
+                "Arquivo temporário de $nomeTipo com problema; " +
+                    "recomeçando esta etapa…",
             )
-            File(pasta, "$tipo.tmp.db").delete()
+            fecharAberto(tipo)
+            apagarBancoTemporario(
+                File(pasta, checkpointInicial.tmpDe(tipo)),
+            )
             if (tipo == "serie") {
                 File(pasta, "series-cache.tmp").deleteRecursively()
             }
+            val existentes = pasta.listFiles().orEmpty()
+                .map { it.name }.toSet()
             val limpo = checkpointInicial.copy(
                 etapa = tipo,
                 letrasFilme = if (tipo == "filme") {
@@ -381,11 +408,39 @@ class Catalogo(contexto: Context) {
                 },
                 parcialTipo = null, parcialLetra = null,
                 parcialAteOffset = 0L,
+            ).comTmp(
+                tipo,
+                nomeTemporarioUnico(
+                    tipo, existentes, System.currentTimeMillis(),
+                ),
             )
             checkpoints.salvar(limpo)
-            importarTipoUmaVez(
-                base, tipo, versao, limpo, listaId, progresso,
-            )
+            try {
+                importarTipoUmaVez(
+                    base, tipo, versao, limpo, listaId, progresso,
+                )
+            } catch (e2: Exception) {
+                if (e2 is CancelamentoLista) throw e2
+                if (causaGravacao(e2) == null ||
+                    !gravacaoCuravelRefazendo(e2)
+                ) {
+                    throw e2
+                }
+                // Último recurso honesto: temporários e ponto de
+                // retomada apagados, lista vigente intacta. O
+                // próximo toque reimporta do zero em vez de
+                // retomar pro mesmo erro (v0.2.33).
+                fecharAberto(tipo)
+                apagarTemporarios()
+                checkpoints.limpar()
+                throw FalhaFinalAtualizacaoException(
+                    "Não consegui importar em $nomeTipo: " +
+                        (causaGravacao(e2) ?: "falha no temporário") +
+                        ". Apaguei o arquivo temporário; toque em " +
+                        "Atualizar para reimportar do zero. A lista " +
+                        "atual continua como estava.",
+                )
+            }
         }
     }
 
@@ -398,14 +453,21 @@ class Catalogo(contexto: Context) {
         progresso: (Int, Int) -> Unit,
     ): Int {
         val prefixo = if (tipo == "filme") "filmes" else "series"
-        val dbTmp = File(pasta, "$tipo.tmp.db")
+        val nomeTipo = if (tipo == "filme") "filmes" else "séries"
+        val dbTmp = File(pasta, checkpointInicial.tmpDe(tipo))
         val cacheTmp = File(pasta, "series-cache.tmp")
         var checkpoint = checkpointInicial
 
         // Etapa já pronta antes da interrupção: só falta trocar.
         if (checkpoint.etapa == "$tipo-pronto") {
             if (dbTmp.exists()) {
-                trocarBanco(tipo, dbTmp, cacheTmp)
+                try {
+                    trocarBanco(tipo, dbTmp, cacheTmp)
+                } catch (e: Exception) {
+                    throw EtapaAtualizacaoException(
+                        "$nomeTipo · trocando o temporário", e,
+                    )
+                }
             }
             val totalPronto = total(tipo)
             if (totalPronto > 0) return totalPronto
@@ -452,27 +514,58 @@ class Catalogo(contexto: Context) {
             cacheTmp.deleteRecursively()
         }
         if (tipo == "serie") cacheTmp.mkdirs()
-        val db = SQLiteDatabase.openOrCreateDatabase(dbTmp, null)
+        val existiaTmp = dbTmp.exists() && dbTmp.length() > 0
+        var fase = "abrindo o temporário"
+        val db = try {
+            SQLiteDatabase.openOrCreateDatabase(dbTmp, null)
+        } catch (e: SQLiteException) {
+            throw EtapaAtualizacaoException(
+                "$nomeTipo · $fase", e,
+            )
+        }
         try {
             // Banco temporário descartável: sem fsync por lote e
             // índices só no fim (manter índice a cada inserção era
             // custo escondido, sobretudo em séries).
             db.execSQL("PRAGMA synchronous=OFF")
-            db.execSQL("PRAGMA journal_mode=MEMORY")
+            // journal_mode devolve linha: rawQuery, não execSQL.
+            db.rawQuery("PRAGMA journal_mode=MEMORY", null)
+                .use { it.moveToFirst() }
             db.execSQL("PRAGMA temp_store=MEMORY")
             val tabelas = db.rawQuery(
-                "SELECT name FROM sqlite_master WHERE type='table' " +
-                    "AND name='titulo'",
+                "SELECT name FROM sqlite_master WHERE type='table'",
                 null,
-            ).use { it.moveToFirst() }
-            if (!tabelas) criarTabelas(db, comIndices = false)
+            ).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(0)) }
+            }
+            if ("titulo" !in tabelas) {
+                criarTabelas(db, comIndices = false)
+                db.execSQL("PRAGMA user_version=1")
+            } else {
+                // Temporário de versão anterior/incompleto: schema
+                // conferido antes de gravar; inválido vira autocura
+                // com nome único, não erro repetido (v0.2.33).
+                val colunas = db.rawQuery(
+                    "PRAGMA table_info(titulo)", null,
+                ).use { c ->
+                    buildSet {
+                        while (c.moveToNext()) add(c.getString(1))
+                    }
+                }
+                if (!schemaTemporarioValido(tabelas, colunas)) {
+                    throw SQLiteException(
+                        "database disk image is malformed",
+                    )
+                }
+                db.execSQL("PRAGMA user_version=1")
+            }
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS idx_titulo_letra_offset " +
                     "ON titulo(letra, bloco_offset)",
             )
-            if (retomandoTipo || checkpoint.parcialTipo == tipo) {
-                // Temporário inconsistente vira autocura no
-                // chamador, não loop de erro genérico.
+            if (existiaTmp) {
+                // Sempre que reaproveita temporário, confere —
+                // não só com letras feitas (v0.2.33).
                 val integro = db.rawQuery(
                     "PRAGMA quick_check(1)", null,
                 ).use { c ->
@@ -485,6 +578,7 @@ class Catalogo(contexto: Context) {
                     )
                 }
             }
+            fase = "gravando"
             for ((indiceLetra, letra) in LETRAS.withIndex()) {
                 if (letra in checkpoint.letrasDe(tipo)) continue
                 conferirCancelamento(listaId)
@@ -593,6 +687,7 @@ class Catalogo(contexto: Context) {
                     }
                 }
             }
+            fase = "conferindo o temporário"
             val total = db.rawQuery(
                 "SELECT COUNT(*) FROM titulo", null,
             ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
@@ -629,6 +724,7 @@ class Catalogo(contexto: Context) {
                 db.endTransaction()
             }
             db.close()
+            fase = "trocando o temporário"
             // Marca pronta ANTES da troca: morrer entre marcar e
             // trocar retoma só trocando, sem rebaixar a etapa.
             checkpoint = checkpoint.copy(
@@ -636,15 +732,32 @@ class Catalogo(contexto: Context) {
                 parcialTipo = null, parcialLetra = null,
                 parcialAteOffset = 0L,
             )
+            // Nome do temporário fica no checkpoint até a troca
+            // acontecer: morrer antes retoma trocando o arquivo
+            // certo, mesmo com nome único da autocura.
             if (tipo == "serie") checkpoints.salvar(checkpoint)
             trocarBanco(tipo, dbTmp, cacheTmp)
+            checkpoint = checkpoint.comTmp(tipo, null)
             if (tipo == "filme") checkpoints.salvar(checkpoint)
             return total
         } catch (e: Exception) {
             runCatching { db.close() }
             // Erro/cancelamento NÃO apaga temporário nem checkpoint:
             // é o que permite retomar. Cancelar pela pessoa limpa
-            // em cancelarRetomada, chamado pela tela.
+            // em cancelarRetomada, chamado pela tela. Falha do
+            // temporário sai nomeada com a fase interna (v0.2.33).
+            if (e is SQLiteException) {
+                throw EtapaAtualizacaoException(
+                    "$nomeTipo · $fase", e,
+                )
+            }
+            if (e is IllegalStateException &&
+                fase == "trocando o temporário"
+            ) {
+                throw EtapaAtualizacaoException(
+                    "$nomeTipo · $fase", e,
+                )
+            }
             throw e
         }
     }
@@ -672,16 +785,26 @@ class Catalogo(contexto: Context) {
         }
     }
 
+    private fun fecharAberto(tipo: String) {
+        synchronized(abertos) {
+            runCatching { abertos.remove(tipo)?.close() }
+        }
+    }
+
     private fun trocarBanco(tipo: String, dbTmp: File, cacheTmp: File) {
-        synchronized(abertos) { abertos.remove(tipo)?.close() }
+        fecharAberto(tipo)
         trocarArquivo(dbTmp, arquivoDb(tipo))
         if (tipo == "serie" && cacheTmp.exists()) {
             val vigente = pastaCacheSeries()
             val velho = File(pasta, "series-cache.old")
             velho.deleteRecursively()
-            if (vigente.exists()) vigente.renameTo(velho)
-            check(cacheTmp.renameTo(vigente)) {
-                "não consegui trocar o cache de séries"
+            val tinhaVigente = vigente.exists()
+            if (tinhaVigente && !vigente.renameTo(velho)) {
+                check(false) { "não consegui trocar o cache de séries" }
+            }
+            if (!cacheTmp.renameTo(vigente)) {
+                if (tinhaVigente) velho.renameTo(vigente)
+                check(false) { "não consegui trocar o cache de séries" }
             }
             velho.deleteRecursively()
         }
@@ -860,11 +983,9 @@ class Catalogo(contexto: Context) {
     }
 
     private fun trocarArquivo(novo: File, destino: File) {
-        val velho = File(destino.path + ".old")
-        velho.delete()
-        if (destino.exists()) destino.renameTo(velho)
-        check(novo.renameTo(destino)) { "não consegui trocar ${destino.name}" }
-        velho.delete()
+        check(trocarArquivoSeguro(novo, destino)) {
+            "não consegui trocar o arquivo do catálogo"
+        }
     }
 
     // ---------- leitura paginada ----------

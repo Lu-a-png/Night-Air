@@ -34,7 +34,21 @@ data class CheckpointLista(
     val parcialLetra: String? = null,
     val parcialAteOffset: Long = 0L,
     val atualizadoEm: Long = 0L,
+    /** Nome do banco temporário de cada etapa. A autocura usa nome
+     *  único por tentativa: apagar o temporário danificado pode
+     *  falhar em silêncio (arquivo aberto/travado) e reabrir o mesmo
+     *  nome repetia a mesma falha em loop (v0.2.33). */
+    val tmpFilme: String? = null,
+    val tmpSerie: String? = null,
 ) {
+    fun tmpDe(tipo: String): String =
+        (if (tipo == "filme") tmpFilme else tmpSerie)
+            ?: "$tipo.tmp.db"
+
+    fun comTmp(tipo: String, nome: String?): CheckpointLista =
+        if (tipo == "filme") copy(tmpFilme = nome)
+        else copy(tmpSerie = nome)
+
     fun letrasDe(tipo: String): Set<String> =
         if (tipo == "filme") letrasFilme else letrasSerie
 
@@ -60,6 +74,8 @@ data class CheckpointLista(
         put("parcialLetra", parcialLetra ?: JSONObject.NULL)
         put("parcialAteOffset", parcialAteOffset)
         put("atualizadoEm", atualizadoEm)
+        put("tmpFilme", tmpFilme ?: JSONObject.NULL)
+        put("tmpSerie", tmpSerie ?: JSONObject.NULL)
     }.toString()
 
     companion object {
@@ -80,6 +96,10 @@ data class CheckpointLista(
                 parcialLetra = o.optString("parcialLetra").takeIf { it.isNotEmpty() },
                 parcialAteOffset = o.optLong("parcialAteOffset"),
                 atualizadoEm = o.optLong("atualizadoEm"),
+                tmpFilme = o.optString("tmpFilme")
+                    .takeIf { it.isNotEmpty() },
+                tmpSerie = o.optString("tmpSerie")
+                    .takeIf { it.isNotEmpty() },
             )
         }.getOrNull()
     }
@@ -182,6 +202,8 @@ fun checkpointValido(
     if (!validas.containsAll(checkpoint.letrasFilme)) return false
     if (!validas.containsAll(checkpoint.letrasSerie)) return false
     if (checkpoint.parcialAteOffset < 0L) return false
+    if (!nomeTemporarioValido("filme", checkpoint.tmpFilme)) return false
+    if (!nomeTemporarioValido("serie", checkpoint.tmpSerie)) return false
     val parcialTipo = checkpoint.parcialTipo
     val parcialLetra = checkpoint.parcialLetra
     if ((parcialTipo == null) != (parcialLetra == null)) return false
@@ -273,7 +295,9 @@ fun causaGravacao(erro: Throwable): String? {
             msg.contains("corrupt", true) ||
                 msg.contains("malformed", true) ||
                 msg.contains("not a database", true) ||
-                msg.contains("no such table", true) ->
+                msg.contains("no such table", true) ||
+                msg.contains("no such column", true) ||
+                msg.contains("has no column", true) ->
                 "arquivo temporário danificado"
             nome == "SQLiteDatabaseLockedException" ||
                 msg.contains("database is locked", true) ||
@@ -307,6 +331,7 @@ fun gravacaoCuravelRefazendo(erro: Throwable): Boolean {
  * endereço/host. Nunca o genérico sozinho (v0.2.31).
  */
 fun fraseErroAtualizacao(erro: Throwable): String {
+    (erro as? FalhaFinalAtualizacaoException)?.let { return it.frase }
     val etapa = (erro as? EtapaAtualizacaoException)?.etapa
     var atual: Throwable? = erro
     var causa = causaGravacao(erro) ?: "erro inesperado"
@@ -333,3 +358,80 @@ fun fraseErroAtualizacao(erro: Throwable): String {
     return "Não consegui importar$onde: $causa. " +
         "Toque em Atualizar para retomar de onde parou."
 }
+
+/** Nome de temporário seguro: só o nome, da própria etapa. */
+fun nomeTemporarioValido(tipo: String, nome: String?): Boolean {
+    if (nome == null) return true
+    return nome.matches(Regex("$tipo\\.tmp[-A-Za-z0-9]*\\.db"))
+}
+
+/** Nome único que ainda não existe na pasta (autocura v0.2.33). */
+fun nomeTemporarioUnico(
+    tipo: String,
+    existentes: Set<String>,
+    agora: Long,
+): String {
+    var candidato = "$tipo.tmp-$agora.db"
+    var n = 1
+    while (candidato in existentes) {
+        candidato = "$tipo.tmp-$agora-${n++}.db"
+    }
+    return candidato
+}
+
+/** Apaga banco temporário e os acompanhantes dele. */
+fun apagarBancoTemporario(arquivo: File) {
+    arquivo.delete()
+    File(arquivo.path + "-journal").delete()
+    File(arquivo.path + "-wal").delete()
+    File(arquivo.path + "-shm").delete()
+}
+
+/**
+ * Troca com restauração: se o novo não entrar, o vigente volta
+ * pro lugar. Antes, falha no rename deixava o destino vazio e a
+ * limpeza de `.old` apagava a única cópia (v0.2.33).
+ */
+fun trocarArquivoSeguro(novo: File, destino: File): Boolean {
+    val velho = File(destino.path + ".old")
+    velho.delete()
+    val tinhaDestino = destino.exists()
+    if (tinhaDestino && !destino.renameTo(velho)) return false
+    if (!novo.renameTo(destino)) {
+        if (tinhaDestino) velho.renameTo(destino)
+        return false
+    }
+    velho.delete()
+    return true
+}
+
+/**
+ * Troca interrompida no meio: destino sumiu e `.old` é a única
+ * cópia — volta pro lugar em vez de ser limpo como resto.
+ */
+fun recuperarTrocaInterrompida(destino: File): Boolean {
+    val velho = File(destino.path + ".old")
+    if (!destino.exists() && velho.exists()) {
+        return velho.renameTo(destino)
+    }
+    return false
+}
+
+/** Schema mínimo do temporário; velho/incompleto é descartado. */
+fun schemaTemporarioValido(
+    tabelas: Set<String>,
+    colunasTitulo: Set<String>,
+): Boolean {
+    val tabelasOk = tabelas.containsAll(
+        setOf("titulo", "fonte", "colecao", "categoria", "meta"),
+    )
+    val colunasOk = colunasTitulo.containsAll(
+        setOf("id", "titulo", "categoria", "letra", "arquivo",
+            "bloco_offset", "bloco_len"),
+    )
+    return tabelasOk && colunasOk
+}
+
+/** Falha final já com a frase pronta (último recurso nomeado). */
+class FalhaFinalAtualizacaoException(val frase: String) :
+    Exception(frase)

@@ -17,6 +17,13 @@ import br.night.proto.data.faltaLiberarBytes
 import br.night.proto.data.fraseRetomada
 import br.night.proto.data.gravacaoCuravelRefazendo
 import br.night.proto.data.impressaoLista
+import br.night.proto.data.FalhaFinalAtualizacaoException
+import br.night.proto.data.apagarBancoTemporario
+import br.night.proto.data.nomeTemporarioUnico
+import br.night.proto.data.nomeTemporarioValido
+import br.night.proto.data.recuperarTrocaInterrompida
+import br.night.proto.data.schemaTemporarioValido
+import br.night.proto.data.trocarArquivoSeguro
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -362,5 +369,122 @@ class RetomadaListaTest {
         )
         assertEquals(50L * mb, faltaLiberarBytes(150L * mb, 100L * mb))
         assertEquals(0L, faltaLiberarBytes(90L * mb, 100L * mb))
+    }
+
+    @Test
+    fun `autocura usa nome unico e checkpoint guarda o nome`() {
+        val existentes = setOf("filme.tmp.db", "filme.tmp-100.db")
+        assertEquals(
+            "filme.tmp-100-1.db",
+            nomeTemporarioUnico("filme", existentes, 100L),
+        )
+        assertTrue(nomeTemporarioValido("filme", "filme.tmp-100-1.db"))
+        assertFalse(nomeTemporarioValido("filme", "../filme.db"))
+        assertFalse(nomeTemporarioValido("filme", "serie.tmp.db"))
+        val checkpoint = CheckpointLista(
+            "lista1", "abc", "filme",
+        ).comTmp("filme", "filme.tmp-100-1.db")
+        val relido = CheckpointLista.deJson(checkpoint.paraJson())!!
+        assertEquals("filme.tmp-100-1.db", relido.tmpDe("filme"))
+        assertEquals("serie.tmp.db", relido.tmpDe("serie"))
+        val letras = listOf("23") + ('A'..'Z').map { it.toString() }
+        assertTrue(checkpointValido(relido, letras))
+        assertFalse(
+            checkpointValido(
+                relido.copy(tmpFilme = "../filme.db"), letras,
+            ),
+        )
+    }
+
+    @Test
+    fun `schema velho do temporario nao e reaproveitado`() {
+        val tabelas = setOf(
+            "titulo", "fonte", "colecao", "categoria", "meta",
+        )
+        val colunas = setOf(
+            "id", "titulo", "categoria", "letra", "arquivo",
+            "bloco_offset", "bloco_len",
+        )
+        assertTrue(schemaTemporarioValido(tabelas, colunas))
+        // Temporário de versão anterior sem letra/offset:
+        assertFalse(
+            schemaTemporarioValido(
+                tabelas, colunas - setOf("letra", "bloco_offset"),
+            ),
+        )
+        assertFalse(
+            schemaTemporarioValido(tabelas - "meta", colunas),
+        )
+        assertEquals(
+            "arquivo temporário danificado",
+            causaGravacao(
+                SQLiteException("no such column: letra"),
+            ),
+        )
+    }
+
+    @Test
+    fun `troca que falha restaura vigente e interrompida recupera`() {
+        val pasta = Files.createTempDirectory("troca").toFile()
+        try {
+            val destino = File(pasta, "filme.db")
+            destino.writeText("vigente")
+            // Novo não existe: rename falha, vigente volta.
+            assertFalse(
+                trocarArquivoSeguro(
+                    File(pasta, "filme.tmp.db"), destino,
+                ),
+            )
+            assertEquals("vigente", destino.readText())
+            // Troca interrompida: só `.old` sobrou.
+            val velho = File(pasta, "filme.db.old")
+            destino.renameTo(velho)
+            assertTrue(recuperarTrocaInterrompida(destino))
+            assertEquals("vigente", destino.readText())
+            // Troca boa substitui e não deixa `.old`.
+            val novo = File(pasta, "filme.tmp-1.db")
+            novo.writeText("novo")
+            assertTrue(trocarArquivoSeguro(novo, destino))
+            assertEquals("novo", destino.readText())
+            assertFalse(velho.exists())
+        } finally {
+            pasta.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `apagar temporario leva acompanhantes junto`() {
+        val pasta = Files.createTempDirectory("tmp").toFile()
+        try {
+            val tmp = File(pasta, "filme.tmp.db")
+            listOf("", "-journal", "-wal", "-shm").forEach {
+                File(tmp.path + it).writeText("x")
+            }
+            apagarBancoTemporario(tmp)
+            assertTrue(pasta.listFiles().orEmpty().isEmpty())
+        } finally {
+            pasta.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `falha final nomeia fase interna e ultimo recurso`() {
+        val frase = fraseErroAtualizacao(
+            EtapaAtualizacaoException(
+                "filmes · abrindo o temporário",
+                SQLiteException("disk I/O error"),
+            ),
+        )
+        assertTrue(frase.contains("filmes · abrindo o temporário"))
+        assertTrue(frase.contains("arquivo temporário"))
+        val final = fraseErroAtualizacao(
+            FalhaFinalAtualizacaoException(
+                "Não consegui importar em filmes: falha. " +
+                    "Apaguei o arquivo temporário; toque em " +
+                    "Atualizar para reimportar do zero.",
+            ),
+        )
+        assertTrue(final.contains("reimportar do zero"))
+        assertFalse(final.contains("retomar de onde parou"))
     }
 }

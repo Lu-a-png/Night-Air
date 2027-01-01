@@ -5,6 +5,7 @@ A versão mais recente fica no topo.
 
 | Versão | Destaque |
 | --- | --- |
+| [0.2.33](changelog/0.2.33.md) | Temporário da atualização não prende mais em loop |
 | [0.2.32](changelog/0.2.32.md) | Espaço conferido antes de atualizar e causa certa ao gravar |
 | [0.2.31](changelog/0.2.31.md) | Retomada de lista que se recupera sozinha e erro com motivo |
 | [0.2.30](changelog/0.2.30.md) | Atualização de lista que retoma de onde parou e tela acesa reforçada |

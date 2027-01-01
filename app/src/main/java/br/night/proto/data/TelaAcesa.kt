@@ -5,8 +5,8 @@ package br.night.proto.data
  * com o aplicativo aberto, no vídeo e principalmente atualizando
  * as listas — não havia FLAG_KEEP_SCREEN_ON em lugar nenhum.
  *
- * Regra (reforçada na v0.2.30): a TV Aiwa de 32" do Williams
- * entrou em proteção mesmo com a detecção de TV da v0.2.29 — não
+ * Regra (reforçada na v0.2.30): uma TV de 32" entrou em
+ * proteção mesmo com a detecção de TV da v0.2.29 — não
  * depender de detecção: com o ajuste "Manter tela acesa" ligado
  * (nasce ligado), o aplicativo em primeiro plano segura a tela em
  * qualquer aparelho. Player aberto e trabalho longo seguram
