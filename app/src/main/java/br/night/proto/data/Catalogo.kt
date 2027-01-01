@@ -3,6 +3,7 @@ package br.night.proto.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
@@ -37,6 +38,11 @@ class Catalogo(contexto: Context) {
 
     fun pedirCancelamento(listaId: String) {
         cancelarListaId = listaId
+    }
+
+    /** Toque novo não herda cancelamento velho (v0.2.31). */
+    fun limparCancelamento(listaId: String) {
+        if (cancelarListaId == listaId) cancelarListaId = null
     }
 
     private fun conferirCancelamento(listaId: String?) {
@@ -94,6 +100,19 @@ class Catalogo(contexto: Context) {
         val base = Importador.normalizarBase(link)
         val impressao = impressaoLista(base, indice)
         val achado = checkpoints.ler()
+        if (achado != null && achado.listaId == listaId &&
+            !checkpointValido(achado, LETRAS)
+        ) {
+            progresso(
+                "O ponto de retomada estava inválido; " +
+                    "recomeçando a atualização…",
+            )
+            checkpoints.limpar()
+            apagarTemporarios()
+            val novo = CheckpointLista(listaId, impressao, "canais")
+            checkpoints.salvar(novo)
+            return novo to false
+        }
         return when (decisaoRetomada(achado, listaId, impressao)) {
             DecisaoRetomada.RETOMAR -> achado!! to true
             DecisaoRetomada.LISTA_MUDOU -> {
@@ -167,14 +186,26 @@ class Catalogo(contexto: Context) {
 
     fun lerIndice(link: String): IndiceNight1 {
         val base = Importador.normalizarBase(link)
-        val conn = Http.abrirStream(base + "indice.txt")
-        try {
-            return Night1Parser.parseIndice(
-                InputStreamReader(conn.inputStream, Charsets.UTF_8),
-            )
-        } finally {
-            conn.disconnect()
+        var ultimo: Exception? = null
+        for (tentativa in 1..3) {
+            try {
+                val conn = Http.abrirStream(base + "indice.txt")
+                try {
+                    return Night1Parser.parseIndice(
+                        InputStreamReader(conn.inputStream, Charsets.UTF_8),
+                    )
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                ultimo = e
+                if (!deveRetentarRede(e) || tentativa == 3) break
+                Thread.sleep(2000L * tentativa)
+            }
         }
+        throw EtapaAtualizacaoException(
+            "lendo o índice da lista", ultimo!!,
+        )
     }
 
     // ---------- importação VOD ----------
@@ -196,7 +227,7 @@ class Catalogo(contexto: Context) {
             listaId.orEmpty(), impressaoLista(base, indice), "filme",
         )
         val filmes = if (atual.etapa in setOf("serie", "serie-pronto") &&
-            !File(pasta, "filme.tmp.db").exists()
+            !File(pasta, "filme.tmp.db").exists() && total("filme") > 0
         ) {
             // Filmes já trocaram antes da interrupção: não rebaixa.
             progresso("Retomando atualização… filmes já prontos")
@@ -213,8 +244,10 @@ class Catalogo(contexto: Context) {
             } else {
                 progresso("Importando filmes…")
             }
-            importarTipo(base, "filme", indice.versao, atual, listaId) {
-                feito, total ->
+            importarTipo(
+                base, "filme", indice.versao, atual, listaId,
+                aviso = progresso,
+            ) { feito, total ->
                 progresso(fraseProgressoImportacao("filmes", feito, total))
             }.also { atual = checkpoints.ler() ?: atual }
         }
@@ -231,13 +264,73 @@ class Catalogo(contexto: Context) {
         }
         val series = importarTipo(
             base, "serie", indice.versao, atual, listaId,
+            aviso = progresso,
         ) { feito, total ->
             progresso(fraseProgressoImportacao("séries", feito, total))
         }
         return ResultadoVod(filmes, series, indice.versao)
     }
 
+    /**
+     * Temporário danificado (processo morto com journal em memória
+     * pode deixar o banco temporário inconsistente) não prende a
+     * retomada em loop: apaga só o temporário desta etapa, zera as
+     * letras dela no checkpoint e refaz a etapa nomeando o motivo.
+     * A lista vigente não é tocada (v0.2.31).
+     */
     private fun importarTipo(
+        base: String,
+        tipo: String,
+        versao: String?,
+        checkpointInicial: CheckpointLista,
+        listaId: String?,
+        aviso: (String) -> Unit = {},
+        progresso: (Int, Int) -> Unit,
+    ): Int {
+        return try {
+            importarTipoUmaVez(
+                base, tipo, versao, checkpointInicial, listaId, progresso,
+            )
+        } catch (e: SQLiteException) {
+            val tinhaRetomada = checkpointInicial.letrasDe(tipo)
+                .isNotEmpty() || checkpointInicial.parcialTipo == tipo
+            if (!tinhaRetomada) {
+                throw EtapaAtualizacaoException(
+                    if (tipo == "filme") "filmes" else "séries", e,
+                )
+            }
+            aviso(
+                "Arquivo temporário de " +
+                    (if (tipo == "filme") "filmes" else "séries") +
+                    " danificado; recomeçando esta etapa…",
+            )
+            File(pasta, "$tipo.tmp.db").delete()
+            if (tipo == "serie") {
+                File(pasta, "series-cache.tmp").deleteRecursively()
+            }
+            val limpo = checkpointInicial.copy(
+                etapa = tipo,
+                letrasFilme = if (tipo == "filme") {
+                    emptySet()
+                } else {
+                    checkpointInicial.letrasFilme
+                },
+                letrasSerie = if (tipo == "serie") {
+                    emptySet()
+                } else {
+                    checkpointInicial.letrasSerie
+                },
+                parcialTipo = null, parcialLetra = null,
+                parcialAteOffset = 0L,
+            )
+            checkpoints.salvar(limpo)
+            importarTipoUmaVez(
+                base, tipo, versao, limpo, listaId, progresso,
+            )
+        }
+    }
+
+    private fun importarTipoUmaVez(
         base: String,
         tipo: String,
         versao: String?,
@@ -314,80 +407,128 @@ class Catalogo(contexto: Context) {
                 null,
             ).use { it.moveToFirst() }
             if (!tabelas) criarTabelas(db, comIndices = false)
+            if (retomandoTipo || checkpoint.parcialTipo == tipo) {
+                // Temporário inconsistente vira autocura no
+                // chamador, não loop de erro genérico.
+                val integro = db.rawQuery(
+                    "PRAGMA quick_check(1)", null,
+                ).use { c ->
+                    c.moveToFirst() &&
+                        c.getString(0).equals("ok", ignoreCase = true)
+                }
+                if (!integro) {
+                    throw SQLiteException(
+                        "database disk image is malformed",
+                    )
+                }
+            }
             for ((indiceLetra, letra) in LETRAS.withIndex()) {
                 if (letra in checkpoint.letrasDe(tipo)) continue
                 conferirCancelamento(listaId)
                 progresso(indiceLetra + 1, LETRAS.size)
                 val nomeArquivo = "$prefixo-$letra.txt"
-                // Sub-ponto dentro da parte: blocos já confirmados
-                // desta letra não são reprocessados; linhas além do
-                // ponto (lote não confirmado) são apagadas antes.
-                val pularAte = if (checkpoint.parcialTipo == tipo &&
-                    checkpoint.parcialLetra == letra
-                ) {
-                    checkpoint.parcialAteOffset
-                } else {
-                    0L
-                }
-                apagarParcial(db, letra, pularAte)
-                val conn = try {
-                    Http.abrirStream(base + nomeArquivo)
-                } catch (e: IOException) {
-                    if (e.message == "HTTP 404") {
+                // Parte com repetição: queda de rede no meio da
+                // letra tenta de novo do sub-ponto confirmado,
+                // antes de desistir (v0.2.31).
+                var tentativa = 0
+                while (true) {
+                    tentativa++
+                    val pularAte = if (checkpoint.parcialTipo == tipo &&
+                        checkpoint.parcialLetra == letra
+                    ) {
+                        checkpoint.parcialAteOffset
+                    } else {
+                        0L
+                    }
+                    try {
+                        apagarParcial(db, letra, pularAte)
+                        val conn = try {
+                            Http.abrirStream(base + nomeArquivo)
+                        } catch (e: IOException) {
+                            if (e.message == "HTTP 404") {
+                                checkpoint = checkpoint.comLetra(tipo, letra)
+                                checkpoints.salvar(checkpoint)
+                                break // letra ausente: pula
+                            }
+                            throw e
+                        }
+                        try {
+                            val destinoCache =
+                                if (tipo == "serie") {
+                                    File(cacheTmp, nomeArquivo)
+                                } else {
+                                    null
+                                }
+                            var naTransacao = 0
+                            var desdeCheckpoint = 0
+                            db.beginTransaction()
+                            try {
+                                lerBlocos(
+                                    conn.inputStream,
+                                    destinoCache,
+                                    pularAteOffset = pularAte,
+                                    conferir = {
+                                        conferirCancelamento(listaId)
+                                    },
+                                ) { bloco, offset, len ->
+                                    inserir(
+                                        db, bloco, letra,
+                                        nomeArquivo, offset, len,
+                                    )
+                                    if (++naTransacao >= 5000) {
+                                        db.setTransactionSuccessful()
+                                        db.endTransaction()
+                                        db.beginTransaction()
+                                        naTransacao = 0
+                                    }
+                                    if (++desdeCheckpoint >= 250) {
+                                        db.setTransactionSuccessful()
+                                        db.endTransaction()
+                                        checkpoint = checkpoint.copy(
+                                            etapa = tipo,
+                                            parcialTipo = tipo,
+                                            parcialLetra = letra,
+                                            parcialAteOffset = offset + len,
+                                        )
+                                        checkpoints.salvar(checkpoint)
+                                        db.beginTransaction()
+                                        naTransacao = 0
+                                        desdeCheckpoint = 0
+                                    }
+                                }
+                                db.setTransactionSuccessful()
+                            } finally {
+                                db.endTransaction()
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
                         checkpoint = checkpoint.comLetra(tipo, letra)
                         checkpoints.salvar(checkpoint)
-                        continue // letra ausente: pula
-                    }
-                    throw e
-                }
-                try {
-                    val destinoCache =
-                        if (tipo == "serie") File(cacheTmp, nomeArquivo) else null
-                    var naTransacao = 0
-                    var desdeCheckpoint = 0
-                    db.beginTransaction()
-                    try {
-                        lerBlocos(
-                            conn.inputStream,
-                            destinoCache,
-                            pularAteOffset = pularAte,
-                            conferir = { conferirCancelamento(listaId) },
-                        ) { bloco, offset, len ->
-                            inserir(db, bloco, letra, nomeArquivo, offset, len)
-                            if (++naTransacao >= 5000) {
-                                db.setTransactionSuccessful()
-                                db.endTransaction()
-                                db.beginTransaction()
-                                naTransacao = 0
-                            }
-                            // Checkpoint fino: a cada 250 blocos
-                            // confirma no banco e grava o ponto —
-                            // sair no meio da parte de séries retoma
-                            // daqui, não do começo da parte.
-                            if (++desdeCheckpoint >= 250) {
-                                db.setTransactionSuccessful()
-                                db.endTransaction()
-                                checkpoint = checkpoint.copy(
-                                    etapa = tipo,
-                                    parcialTipo = tipo,
-                                    parcialLetra = letra,
-                                    parcialAteOffset = offset + len,
-                                )
-                                checkpoints.salvar(checkpoint)
-                                db.beginTransaction()
-                                naTransacao = 0
-                                desdeCheckpoint = 0
-                            }
+                        break
+                    } catch (e: CancelamentoLista) {
+                        throw e
+                    } catch (e: SQLiteException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Recarrega o sub-ponto que avançou nesta
+                        // tentativa para a próxima não reprocessar.
+                        checkpoints.ler()?.let { checkpoint = it }
+                        if (!deveRetentarRede(e) || tentativa >= 3) {
+                            throw EtapaAtualizacaoException(
+                                (if (tipo == "filme") {
+                                    "filmes"
+                                } else {
+                                    "séries"
+                                }) + ": parte ${indiceLetra + 1} " +
+                                    "de ${LETRAS.size}",
+                                e,
+                            )
                         }
-                        db.setTransactionSuccessful()
-                    } finally {
-                        db.endTransaction()
+                        conferirCancelamento(listaId)
+                        Thread.sleep(2000L * tentativa)
                     }
-                } finally {
-                    conn.disconnect()
                 }
-                checkpoint = checkpoint.comLetra(tipo, letra)
-                checkpoints.salvar(checkpoint)
             }
             val total = db.rawQuery(
                 "SELECT COUNT(*) FROM titulo", null,

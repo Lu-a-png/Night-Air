@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.night.proto.data.Canal
+import br.night.proto.data.fraseErroAtualizacao
 import br.night.proto.data.CarregadorEpg
 import br.night.proto.data.GuiaEpg
 import br.night.proto.data.CancelamentoLista
@@ -471,6 +473,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             retomandoAutomatico: Boolean = false,
         ) {
             if (progressoLista.value.containsKey(lista.id)) return
+            catalogo.limparCancelamento(lista.id)
             erroLista.value = erroLista.value - lista.id
             progressoLista.value = progressoLista.value + (lista.id to
                 if (retomandoAutomatico) {
@@ -569,25 +572,36 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         withContext(Dispatchers.Main) { recarregarReceitas() }
                     }
                 }
-                progressoLista.value = progressoLista.value - lista.id
+                try {
                 resultado.onSuccess {
                     estado.salvar()
                     vodVersao++
                     refrescar()
                 }.onFailure { falha ->
-                    if (falha is CancelamentoLista) {
+                    if (falha is kotlinx.coroutines.CancellationException) {
+                        // Escopo morreu: checkpoint fica p/ retomar,
+                        // sem erro genérico e sem travar o toque.
+                    } else if (falha is CancelamentoLista) {
                         // Cancelar pela pessoa limpa o checkpoint;
                         // a lista vigente continua como estava.
                         withContext(Dispatchers.IO) {
                             catalogo.cancelarRetomada(lista.id)
                         }
                     } else {
+                        RegistroErro.registrar(
+                            contexto, "atualizar lista", falha,
+                        )
                         erroLista.value = erroLista.value +
-                            (lista.id to
-                                "Não consegui importar. Toque em " +
-                                "Atualizar para retomar de onde parou.")
+                            (lista.id to fraseErroAtualizacao(falha))
                     }
                     refrescar()
+                }
+                } finally {
+                    // Guarda de clique sempre limpa, mesmo se o
+                    // escopo morrer: erro anterior não trava o
+                    // próximo toque (v0.2.31).
+                    progressoLista.value =
+                        progressoLista.value - lista.id
                 }
             }
         }
@@ -2701,6 +2715,7 @@ internal fun TelaListas(
                     BotaoCircularLista(
                         Icones.Atualizar, "Atualizar ${lista.nome}",
                         habilitado = !progresso.containsKey(lista.id),
+                        girando = progresso.containsKey(lista.id),
                     ) { aoImportar(lista) }
                     BotaoCircularLista(
                         Icones.Opcoes, "Opções de ${lista.nome}",
@@ -2964,6 +2979,7 @@ private fun BotaoCircularLista(
     icone: androidx.compose.ui.graphics.vector.ImageVector,
     descricao: String,
     habilitado: Boolean = true,
+    girando: Boolean = false,
     aoClicar: () -> Unit,
 ) {
     Box(
@@ -2975,12 +2991,20 @@ private fun BotaoCircularLista(
             .clickable(enabled = habilitado) { aoClicar() },
         contentAlignment = Alignment.Center,
     ) {
+        if (girando) {
+            CircularProgressIndicator(
+                color = NightCores.Destaque,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(22.dp),
+            )
+        } else {
         Icon(
             icone, contentDescription = descricao,
             tint = if (habilitado) NightCores.Texto
             else NightCores.TextoSecundario,
             modifier = Modifier.size(22.dp),
         )
+        }
     }
 }
 

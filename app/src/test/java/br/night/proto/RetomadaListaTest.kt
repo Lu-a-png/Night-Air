@@ -5,13 +5,18 @@ import br.night.proto.data.CheckpointLista
 import br.night.proto.data.DecisaoRetomada
 import br.night.proto.data.IndiceNight1
 import br.night.proto.data.VodParser
+import br.night.proto.data.EtapaAtualizacaoException
+import br.night.proto.data.checkpointValido
 import br.night.proto.data.decisaoRetomada
+import br.night.proto.data.deveRetentarRede
+import br.night.proto.data.fraseErroAtualizacao
 import br.night.proto.data.fraseRetomada
 import br.night.proto.data.impressaoLista
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -195,5 +200,70 @@ class RetomadaListaTest {
         assertNull(
             VodParser.parseBloco(linhas.joinToString("\n"), "serie"),
         )
+    }
+
+    @Test
+    fun `checkpoint invalido nao prende a retomada em loop`() {
+        val letras = listOf("23") + ('A'..'Z').map { it.toString() }
+        val bom = CheckpointLista(
+            "lista1", "abc", "serie",
+            letrasSerie = setOf("23", "A"),
+            parcialTipo = "serie", parcialLetra = "B",
+            parcialAteOffset = 10L,
+        )
+        assertTrue(checkpointValido(bom, letras))
+        // Estados do print/velhos que falhariam sempre:
+        assertFalse(checkpointValido(bom.copy(etapa = "???"), letras))
+        assertFalse(
+            checkpointValido(
+                bom.copy(letrasSerie = setOf("XX")), letras,
+            ),
+        )
+        assertFalse(
+            checkpointValido(
+                bom.copy(parcialLetra = "A"), letras,
+            ),
+        )
+        assertFalse(
+            checkpointValido(
+                bom.copy(parcialAteOffset = -1L), letras,
+            ),
+        )
+        assertFalse(
+            checkpointValido(bom.copy(impressao = ""), letras),
+        )
+    }
+
+    @Test
+    fun `erro mostra etapa e causa sem host`() {
+        val timeout = fraseErroAtualizacao(
+            EtapaAtualizacaoException(
+                "séries: parte 11 de 27",
+                java.net.SocketTimeoutException("Read timed out"),
+            ),
+        )
+        assertTrue(timeout.contains("séries: parte 11 de 27"))
+        assertTrue(timeout.contains("demorou demais"))
+        assertFalse(timeout.contains("://"))
+        val http = fraseErroAtualizacao(
+            EtapaAtualizacaoException(
+                "lendo o índice da lista",
+                java.io.IOException("HTTP 503"),
+            ),
+        )
+        assertTrue(http.contains("servidor respondeu 503"))
+        // Repetir só rede que pode voltar.
+        assertTrue(
+            deveRetentarRede(java.io.IOException("HTTP 503")),
+        )
+        assertTrue(
+            deveRetentarRede(
+                java.net.SocketTimeoutException("timeout"),
+            ),
+        )
+        assertFalse(
+            deveRetentarRede(java.io.IOException("HTTP 404")),
+        )
+        assertFalse(deveRetentarRede(IllegalStateException("x")))
     }
 }
