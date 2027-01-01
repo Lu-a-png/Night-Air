@@ -211,6 +211,97 @@ fun deveRetentarRede(erro: Throwable): Boolean {
     return false
 }
 
+/** Sem espaço de verdade, com quanto falta liberar (v0.2.32). */
+class SemEspacoException(val faltaBytes: Long) :
+    Exception("sem espaço livre no aparelho")
+
+fun formatarMB(bytes: Long): String {
+    val mb = (bytes + 1024L * 1024L - 1) / (1024L * 1024L)
+    return "$mb MB"
+}
+
+/**
+ * Espaço adicional que a atualização ainda precisa no pico: o
+ * temporário final tem tamanho parecido com o catálogo vigente
+ * (bancos + cache de séries), menos o temporário que já está no
+ * disco, com margem de 10%. Na primeira importação, sem vigente,
+ * estima pelos títulos declarados (filme ~1 KB no banco, série
+ * ~8,5 KB contando o cache de episódios).
+ */
+fun espacoAdicionalNecessario(
+    vigenteBytes: Long,
+    temporarioBytes: Long,
+    filmesDeclarados: Int = 0,
+    seriesDeclaradas: Int = 0,
+): Long {
+    val estimado = if (vigenteBytes > 0) {
+        vigenteBytes * 11 / 10
+    } else {
+        filmesDeclarados.toLong() * 1024L +
+            seriesDeclaradas.toLong() * 8704L
+    }
+    return (estimado - temporarioBytes).coerceAtLeast(0L)
+}
+
+/** Quanto falta liberar; 0 quando cabe. */
+fun faltaLiberarBytes(necessarioAdicional: Long, livreBytes: Long): Long =
+    (necessarioAdicional - livreBytes).coerceAtLeast(0L)
+
+/**
+ * Causa de falha de gravação nomeada pelo que ela é: espaço só
+ * quando é espaço (disco cheio), duplicado/danificado/travado com
+ * o próprio nome. Antes qualquer falha do banco temporário virava
+ * "espaço?" e prendia a pessoa num loop sem saída (v0.2.32).
+ */
+fun causaGravacao(erro: Throwable): String? {
+    var atual: Throwable? = erro
+    while (atual != null) {
+        val nome = atual.javaClass.simpleName
+        val msg = atual.message.orEmpty()
+        val causa = when {
+            atual is SemEspacoException ->
+                "sem espaço livre no aparelho; libere pelo menos " +
+                    formatarMB(atual.faltaBytes)
+            nome == "SQLiteFullException" ||
+                msg.contains("database or disk is full", true) ||
+                msg.contains("no space", true) ||
+                msg.contains("ENOSPC", true) ->
+                "sem espaço livre no aparelho"
+            nome == "SQLiteConstraintException" ||
+                msg.contains("constraint", true) ->
+                "registro duplicado ao retomar"
+            msg.contains("corrupt", true) ||
+                msg.contains("malformed", true) ||
+                msg.contains("not a database", true) ||
+                msg.contains("no such table", true) ->
+                "arquivo temporário danificado"
+            nome == "SQLiteDatabaseLockedException" ||
+                msg.contains("database is locked", true) ||
+                msg.contains("database table is locked", true) ->
+                "arquivo temporário em uso por outra atualização"
+            nome == "SQLiteReadOnlyDatabaseException" ||
+                msg.contains("readonly", true) ||
+                msg.contains("read-only", true) ->
+                "arquivo temporário travado para gravação"
+            nome == "SQLiteCantOpenDatabaseException" ||
+                msg.contains("unable to open", true) ->
+                "não consegui abrir o arquivo temporário"
+            nome.contains("SQLite") ->
+                "falha no arquivo temporário do catálogo"
+            else -> null
+        }
+        if (causa != null) return causa
+        atual = atual.cause
+    }
+    return null
+}
+
+/** Falha que refazer a etapa do zero pode curar (não é espaço). */
+fun gravacaoCuravelRefazendo(erro: Throwable): Boolean {
+    val causa = causaGravacao(erro) ?: return false
+    return !causa.startsWith("sem espaço")
+}
+
 /**
  * Motivo visível da falha em português curto: etapa + causa, sem
  * endereço/host. Nunca o genérico sozinho (v0.2.31).
@@ -218,8 +309,8 @@ fun deveRetentarRede(erro: Throwable): Boolean {
 fun fraseErroAtualizacao(erro: Throwable): String {
     val etapa = (erro as? EtapaAtualizacaoException)?.etapa
     var atual: Throwable? = erro
-    var causa = "erro inesperado"
-    while (atual != null) {
+    var causa = causaGravacao(erro) ?: "erro inesperado"
+    while (causa == "erro inesperado" && atual != null) {
         val msg = atual.message.orEmpty()
         causa = when {
             atual is SocketTimeoutException ||
@@ -231,15 +322,6 @@ fun fraseErroAtualizacao(erro: Throwable): String {
                 "conexão segura recusada"
             msg.startsWith("HTTP ") ->
                 "o servidor respondeu ${msg.removePrefix("HTTP ")}"
-            atual.javaClass.simpleName.contains("SQLite") &&
-                (msg.contains("corrupt", ignoreCase = true) ||
-                    msg.contains("malformed", ignoreCase = true) ||
-                    msg.contains("no such table", ignoreCase = true)) ->
-                "arquivo temporário danificado"
-            atual.javaClass.simpleName.contains("SQLite") ->
-                "falha ao gravar no aparelho (espaço?)"
-            msg.contains("No space", ignoreCase = true) ->
-                "sem espaço livre no aparelho"
             atual is IOException -> "a conexão caiu no meio"
             msg.isNotBlank() && !msg.contains("://") -> msg
             else -> causa

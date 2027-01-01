@@ -10,7 +10,12 @@ import br.night.proto.data.checkpointValido
 import br.night.proto.data.decisaoRetomada
 import br.night.proto.data.deveRetentarRede
 import br.night.proto.data.fraseErroAtualizacao
+import br.night.proto.data.SemEspacoException
+import br.night.proto.data.causaGravacao
+import br.night.proto.data.espacoAdicionalNecessario
+import br.night.proto.data.faltaLiberarBytes
 import br.night.proto.data.fraseRetomada
+import br.night.proto.data.gravacaoCuravelRefazendo
 import br.night.proto.data.impressaoLista
 import java.io.File
 import java.nio.file.Files
@@ -265,5 +270,97 @@ class RetomadaListaTest {
             deveRetentarRede(java.io.IOException("HTTP 404")),
         )
         assertFalse(deveRetentarRede(IllegalStateException("x")))
+    }
+
+    // Classes com o mesmo nome simples das do Android: a
+    // classificação é por nome+mensagem, testável na JVM.
+    private class SQLiteConstraintException(msg: String) :
+        Exception(msg)
+    private class SQLiteFullException(msg: String) : Exception(msg)
+    private class SQLiteException(msg: String) : Exception(msg)
+
+    @Test
+    fun `duplicado ao retomar nao vira espaco`() {
+        val erro = EtapaAtualizacaoException(
+            "filmes",
+            SQLiteConstraintException(
+                "UNIQUE constraint failed: fonte.titulo_id",
+            ),
+        )
+        val frase = fraseErroAtualizacao(erro)
+        assertTrue(frase.contains("em filmes"))
+        assertTrue(frase.contains("duplicado"))
+        assertFalse(frase.contains("espaço"))
+        assertTrue(gravacaoCuravelRefazendo(erro))
+    }
+
+    @Test
+    fun `disco cheio e espaco e nao refaz etapa`() {
+        val cheio = EtapaAtualizacaoException(
+            "filmes",
+            SQLiteFullException("database or disk is full"),
+        )
+        assertTrue(
+            fraseErroAtualizacao(cheio)
+                .contains("sem espaço livre"),
+        )
+        assertFalse(gravacaoCuravelRefazendo(cheio))
+        val enospc = EtapaAtualizacaoException(
+            "filmes",
+            java.io.IOException("write failed: ENOSPC (No space)"),
+        )
+        assertTrue(
+            fraseErroAtualizacao(enospc)
+                .contains("sem espaço livre"),
+        )
+    }
+
+    @Test
+    fun `falha generica do banco nao vira espaco`() {
+        val frase = fraseErroAtualizacao(
+            EtapaAtualizacaoException(
+                "filmes", SQLiteException("disk I/O error"),
+            ),
+        )
+        assertTrue(frase.contains("arquivo temporário"))
+        assertFalse(frase.contains("espaço"))
+        assertEquals(
+            "arquivo temporário danificado",
+            causaGravacao(
+                SQLiteException("database disk image is malformed"),
+            ),
+        )
+    }
+
+    @Test
+    fun `sem espaco diz quanto liberar`() {
+        val frase = fraseErroAtualizacao(
+            EtapaAtualizacaoException(
+                "filmes",
+                SemEspacoException(150L * 1024 * 1024),
+            ),
+        )
+        assertTrue(frase.contains("libere pelo menos 150 MB"))
+    }
+
+    @Test
+    fun `pico de espaco desconta temporario ja gravado`() {
+        val mb = 1024L * 1024L
+        // Vigente 130 MB, temporário já com 100 MB: faltam ~43 MB.
+        assertEquals(
+            43L * mb,
+            espacoAdicionalNecessario(130L * mb, 100L * mb),
+        )
+        // Temporário completo: nada adicional.
+        assertEquals(
+            0L, espacoAdicionalNecessario(130L * mb, 200L * mb),
+        )
+        // Primeira importação estima pelos declarados.
+        assertTrue(
+            espacoAdicionalNecessario(0L, 0L, 40254, 12179) >
+                140L * mb,
+        )
+        assertEquals(50L * mb, faltaLiberarBytes(150L * mb, 100L * mb))
+        assertEquals(0L, faltaLiberarBytes(90L * mb, 100L * mb))
     }
 }

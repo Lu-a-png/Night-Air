@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.os.StatFs
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
@@ -66,6 +67,60 @@ class Catalogo(contexto: Context) {
         File(pasta, "serie.tmp.db").delete()
         File(pasta, "series-cache.tmp").deleteRecursively()
         File(pasta, "canais.tmp.txt").delete()
+    }
+
+    /** Restos de troca interrompida não ocupam o pico à toa. */
+    private fun apagarVelhos() {
+        File(pasta, "filme.db.old").delete()
+        File(pasta, "serie.db.old").delete()
+        File(pasta, "canais.txt.old").delete()
+        File(pasta, "series-cache.old").deleteRecursively()
+    }
+
+    private fun tamanhoDe(arquivo: File): Long = when {
+        arquivo.isFile -> arquivo.length()
+        arquivo.isDirectory -> arquivo.walkTopDown()
+            .filter { it.isFile }.sumOf { it.length() }
+        else -> 0L
+    }
+
+    /**
+     * Pico de espaço da atualização: catálogo vigente + temporário
+     * do tamanho dele. Se não couber, diz quanto liberar antes de
+     * começar, em vez de falhar no meio em loop (v0.2.32).
+     */
+    private fun conferirEspaco(
+        etapa: String,
+        indice: IndiceNight1,
+        soSeries: Boolean = false,
+    ) {
+        apagarVelhos()
+        // Filmes já prontos: o pico que falta é só o de séries.
+        val vigente = (if (soSeries) 0L else {
+            tamanhoDe(arquivoDb("filme"))
+        }) +
+            tamanhoDe(arquivoDb("serie")) +
+            tamanhoDe(pastaCacheSeries()) +
+            tamanhoDe(File(pasta, "canais.txt"))
+        val temporario = (if (soSeries) 0L else {
+            tamanhoDe(File(pasta, "filme.tmp.db"))
+        }) +
+            tamanhoDe(File(pasta, "serie.tmp.db")) +
+            tamanhoDe(File(pasta, "series-cache.tmp"))
+        val necessario = espacoAdicionalNecessario(
+            vigente, temporario,
+            indice.filmesDeclarados ?: 0,
+            indice.seriesDeclaradas ?: 0,
+        )
+        val livre = runCatching {
+            StatFs(pasta.path).availableBytes
+        }.getOrDefault(Long.MAX_VALUE)
+        val falta = faltaLiberarBytes(necessario, livre)
+        if (falta > 0) {
+            throw EtapaAtualizacaoException(
+                etapa, SemEspacoException(falta),
+            )
+        }
     }
 
     private fun arquivoDb(tipo: String) = File(pasta, "$tipo.db")
@@ -226,6 +281,10 @@ class Catalogo(contexto: Context) {
         var atual = checkpoint ?: CheckpointLista(
             listaId.orEmpty(), impressaoLista(base, indice), "filme",
         )
+        conferirEspaco(
+            "filmes", indice,
+            soSeries = atual.etapa in setOf("serie", "serie-pronto"),
+        )
         val filmes = if (atual.etapa in setOf("serie", "serie-pronto") &&
             !File(pasta, "filme.tmp.db").exists() && total("filme") > 0
         ) {
@@ -292,9 +351,9 @@ class Catalogo(contexto: Context) {
                 base, tipo, versao, checkpointInicial, listaId, progresso,
             )
         } catch (e: SQLiteException) {
-            val tinhaRetomada = checkpointInicial.letrasDe(tipo)
-                .isNotEmpty() || checkpointInicial.parcialTipo == tipo
-            if (!tinhaRetomada) {
+            if (!gravacaoCuravelRefazendo(e)) {
+                // Espaço de verdade: refazer não cura e só repete
+                // a falha; nomeia com quanto liberar.
                 throw EtapaAtualizacaoException(
                     if (tipo == "filme") "filmes" else "séries", e,
                 )
@@ -302,7 +361,7 @@ class Catalogo(contexto: Context) {
             aviso(
                 "Arquivo temporário de " +
                     (if (tipo == "filme") "filmes" else "séries") +
-                    " danificado; recomeçando esta etapa…",
+                    " com problema; recomeçando esta etapa…",
             )
             File(pasta, "$tipo.tmp.db").delete()
             if (tipo == "serie") {
@@ -407,6 +466,10 @@ class Catalogo(contexto: Context) {
                 null,
             ).use { it.moveToFirst() }
             if (!tabelas) criarTabelas(db, comIndices = false)
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_titulo_letra_offset " +
+                    "ON titulo(letra, bloco_offset)",
+            )
             if (retomandoTipo || checkpoint.parcialTipo == tipo) {
                 // Temporário inconsistente vira autocura no
                 // chamador, não loop de erro genérico.
@@ -549,7 +612,7 @@ class Catalogo(contexto: Context) {
                     "importado_em" to System.currentTimeMillis().toString(),
                 )
                 for ((k, v) in meta) {
-                    db.insert("meta", null, ContentValues().apply {
+                    db.insertOrThrow("meta", null, ContentValues().apply {
                         put("chave", k); put("valor", v)
                     })
                 }
@@ -747,7 +810,20 @@ class Catalogo(contexto: Context) {
         len: Long,
     ) {
         val t = bloco.titulo
-        val id = db.insert("titulo", null, ContentValues().apply {
+        // Idempotente na retomada: bloco já gravado (mesma letra e
+        // deslocamento) é refeito, nunca duplicado nem constraint.
+        val existentes = db.rawQuery(
+            "SELECT id FROM titulo WHERE letra=? AND bloco_offset=?",
+            arrayOf(letra, offset.toString()),
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0)) }
+        }
+        for (velho in existentes) {
+            db.delete("fonte", "titulo_id=?", arrayOf(velho.toString()))
+            db.delete("colecao", "titulo_id=?", arrayOf(velho.toString()))
+            db.delete("titulo", "id=?", arrayOf(velho.toString()))
+        }
+        val id = db.insertOrThrow("titulo", null, ContentValues().apply {
             put("titulo", t.titulo)
             put("titulo_norm", normalizarTexto(t.titulo))
             t.ano?.let { put("ano", it) }
@@ -765,7 +841,7 @@ class Catalogo(contexto: Context) {
         })
         // Fontes só de filme vão ao banco; episódio fica no cache em disco.
         bloco.fontes.forEachIndexed { ordem, fonte ->
-            db.insert("fonte", null, ContentValues().apply {
+            db.insertOrThrow("fonte", null, ContentValues().apply {
                 put("titulo_id", id)
                 put("ordem", ordem)
                 put("endereco", fonte.endereco)
@@ -777,7 +853,7 @@ class Catalogo(contexto: Context) {
             })
         }
         for (colecao in bloco.colecoes) {
-            db.insert("colecao", null, ContentValues().apply {
+            db.insertOrThrow("colecao", null, ContentValues().apply {
                 put("nome", colecao); put("titulo_id", id)
             })
         }
