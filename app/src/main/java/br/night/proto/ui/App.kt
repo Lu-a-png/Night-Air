@@ -84,6 +84,9 @@ import br.night.proto.data.listaVencida
 import br.night.proto.data.Receita
 import br.night.proto.data.ArmazemResolvedores
 import br.night.proto.data.Importador
+import br.night.proto.data.DetectorFormato
+import br.night.proto.data.FalhaDetectorException
+import br.night.proto.data.FormatoLista
 import br.night.proto.data.resolverEnderecoResolvedores
 import br.night.proto.data.ResultadoImportacao
 import br.night.proto.data.TituloVod
@@ -484,6 +487,36 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             escopoAtualizacaoLista.launch {
                 val resultado = withContext(Dispatchers.IO) {
                     runCatching {
+                        // Detector de formato (passo 1 da
+                        // compatibilidade): confere o conteúdo
+                        // antes de importar. Formato reconhecido
+                        // sem importação ainda avisa e para, sem
+                        // apagar nada; Night1 segue igual.
+                        val formatoDetectado =
+                            DetectorFormato.detectar(lista.link)
+                        if (formatoDetectado != lista.formato) {
+                            val anterior = lista.formato
+                            lista.formato = formatoDetectado
+                            withContext(Dispatchers.Main) {
+                                estado.salvar()
+                                if (anterior !=
+                                    FormatoLista.DESCONHECIDO
+                                ) {
+                                    progressoLista.value =
+                                        progressoLista.value +
+                                            (lista.id to
+                                                "O formato mudou para " +
+                                                FormatoLista.rotulo(
+                                                    formatoDetectado,
+                                                ) + "…")
+                                }
+                            }
+                        }
+                        FormatoLista.avisoNaoSuportado(
+                            formatoDetectado,
+                        )?.let { aviso ->
+                            throw FalhaDetectorException(aviso)
+                        }
                         val indice = catalogo.lerIndice(lista.link)
                         val temCanais = indice.canaisDeclarados != null
                         val temVod = indice.filmesDeclarados != null ||
@@ -592,7 +625,12 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                             contexto, "atualizar lista", falha,
                         )
                         erroLista.value = erroLista.value +
-                            (lista.id to fraseErroAtualizacao(falha))
+                            (lista.id to
+                                if (falha is FalhaDetectorException) {
+                                    falha.frase
+                                } else {
+                                    fraseErroAtualizacao(falha)
+                                })
                     }
                     refrescar()
                 }
@@ -2681,9 +2719,12 @@ internal fun TelaListas(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        // Só contagens: o nome já é o título.
+                        // Formato + contagens: o nome já é o título.
                         TextoSecundario(
-                            lista.contagem.ifBlank { "Ainda não importada" },
+                            FormatoLista.rotulo(lista.formato) + " · " +
+                                lista.contagem.ifBlank {
+                                    "Ainda não importada"
+                                },
                         )
                         lista.importadoEm?.let { quando ->
                             Text(
@@ -2797,6 +2838,7 @@ internal fun TelaListas(
                         nome = nomeDeLista(novoNome, "desconhecida"),
                         link = novoLink.trim(),
                         tipo = "desconhecida",
+                        formato = FormatoLista.DESCONHECIDO,
                     )
                     estado.listas += lista
                     estado.salvar()
@@ -2905,8 +2947,14 @@ internal fun TelaListas(
                         ) {
                             listaPainel.nome =
                                 nomeDeLista(nomeEditado, listaPainel.tipo)
-                            if (linkEditado.isNotBlank()) {
+                            if (linkEditado.isNotBlank() &&
+                                linkEditado.trim() != listaPainel.link
+                            ) {
                                 listaPainel.link = linkEditado.trim()
+                                // Link novo: formato volta a ser
+                                // detectado na próxima atualização.
+                                listaPainel.formato =
+                                    FormatoLista.DESCONHECIDO
                             }
                             estado.salvar()
                             painel = null

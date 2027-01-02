@@ -19,6 +19,10 @@ class ListaInfo(
     contagem: String = "",
     versao: String? = null,
     importadoEm: Long? = null,
+    /** Formato da lista (FormatoLista): night1 importa; os
+     *  outros são reconhecidos e avisados nesta etapa. Lista
+     *  antiga sem o campo nasce night1 — era o único formato. */
+    formato: String = FormatoLista.NIGHT1,
 ) {
     // Campos observáveis: renomear/atualizar reflete na tela na hora,
     // sem depender de recomposição forçada.
@@ -28,6 +32,7 @@ class ListaInfo(
     var contagem by mutableStateOf(contagem)
     var versao by mutableStateOf(versao)
     var importadoEm by mutableStateOf(importadoEm)
+    var formato by mutableStateOf(formato)
 }
 
 /** Favorito/recente: identidade estável, sem URL de fonte. */
@@ -229,6 +234,7 @@ class Estado(
                         put("tipo", l.tipo); put("contagem", l.contagem)
                         put("versao", l.versao ?: JSONObject.NULL)
                         put("importadoEm", l.importadoEm ?: JSONObject.NULL)
+                        put("formato", l.formato)
                     })
                 }
             })
@@ -298,6 +304,16 @@ class Estado(
                         contagem = o.optString("contagem"),
                         versao = o.optString("versao").takeIf { it.isNotEmpty() && it != "null" },
                         importadoEm = o.optLong("importadoEm").takeIf { it > 0 },
+                        // Migração: estado antigo sem "formato"
+                        // é Night1; valor estranho também não
+                        // quebra a leitura (validar cai em night1
+                        // só quando ausente/inválido — lista nova
+                        // grava o formato detectado de verdade).
+                        formato = if (o.has("formato")) {
+                            FormatoLista.validar(o.optString("formato"))
+                        } else {
+                            FormatoLista.NIGHT1
+                        },
                     )
                 }
             }
