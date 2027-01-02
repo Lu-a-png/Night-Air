@@ -33,15 +33,16 @@ object FormatoLista {
         else -> "Formato não reconhecido"
     }
 
-    /** Só o Night1 importa nesta etapa. */
-    fun suportado(formato: String): Boolean = formato == NIGHT1
+    /** Night1, M3U e Xtream importam; guia/arquivo avisam. */
+    fun suportado(formato: String): Boolean =
+        formato == NIGHT1 || formato == M3U || formato == XTREAM
 
     /**
      * Aviso honesto pra formato reconhecido mas ainda sem
      * importação; null quando importa (Night1).
      */
     fun avisoNaoSuportado(formato: String): String? = when (formato) {
-        NIGHT1 -> null
+        NIGHT1, M3U, XTREAM -> null
         DESCONHECIDO ->
             "Não reconheci o formato desta lista. Confira o link " +
                 "e tente de novo; nada foi apagado."
@@ -55,6 +56,158 @@ object FormatoLista {
     fun validar(bruto: String?): String =
         bruto?.trim()?.lowercase()?.takeIf { it in TODOS } ?: NIGHT1
 }
+
+/**
+ * Tipos de conteúdo de uma lista, marcáveis em combinação
+ * (decisão de 2027-01-02): só canais, só filmes, canais+séries,
+ * os três — pelo menos um sempre. Lista antiga sem o campo
+ * nasce com os três ligados (migração em Estado.kt). Tipo
+ * desligado não baixa nem importa na atualização e some das
+ * seções, sem apagar favorito/histórico do que já existia.
+ */
+object TiposLista {
+    const val CANAIS = "canais"
+    const val FILMES = "filmes"
+    const val SERIES = "series"
+
+    val ORDEM = listOf(CANAIS, FILMES, SERIES)
+    val TODOS: Set<String> = ORDEM.toSet()
+
+    fun rotulo(tipo: String): String = when (tipo) {
+        CANAIS -> "Canais"
+        FILMES -> "Filmes"
+        SERIES -> "Séries"
+        else -> tipo
+    }
+
+    /** "Canais + Filmes" na ordem fixa, pro cartão da lista. */
+    fun rotuloCombinacao(tipos: Set<String>): String =
+        ORDEM.filter { it in tipos }.joinToString(" + ") { rotulo(it) }
+            .ifBlank { rotuloCombinacao(TODOS) }
+
+    /** Valor gravado estranho/vazio não quebra: volta pros três. */
+    fun validar(brutos: Collection<String>?): Set<String> {
+        val validos = brutos.orEmpty()
+            .map { it.trim().lowercase() }
+            .filter { it in TODOS }
+            .toSet()
+        return validos.ifEmpty { TODOS }
+    }
+
+    /** Liga/desliga mantendo pelo menos um ligado. */
+    fun alternar(
+        atual: Set<String>,
+        tipo: String,
+        ligar: Boolean,
+    ): Set<String> {
+        val base = validar(atual)
+        if (tipo !in TODOS) return base
+        return if (ligar) {
+            base + tipo
+        } else if (base.size <= 1) {
+            base
+        } else {
+            base - tipo
+        }
+    }
+
+    /** Seções do Início (0 TV, 1 Filmes, 2 Séries) visíveis
+     *  pela união dos tipos das listas; sem lista, todas. */
+    fun secoesVisiveis(tiposPorLista: List<Set<String>>): List<Int> {
+        if (tiposPorLista.isEmpty()) return listOf(0, 1, 2)
+        val uniao = tiposPorLista.fold(emptySet<String>()) { a, b -> a + b }
+        val secoes = ORDEM.indices.filter { ORDEM[it] in uniao }
+        return secoes.ifEmpty { listOf(0, 1, 2) }
+    }
+
+    /** Etapas que a atualização roda: tipo ligado E declarado. */
+    fun etapas(
+        tipos: Set<String>,
+        temCanais: Boolean,
+        temFilmes: Boolean,
+        temSeries: Boolean,
+    ): EtapasImportacao = EtapasImportacao(
+        canais = CANAIS in tipos && temCanais,
+        filmes = FILMES in tipos && temFilmes,
+        series = SERIES in tipos && temSeries,
+    )
+}
+
+data class EtapasImportacao(
+    val canais: Boolean,
+    val filmes: Boolean,
+    val series: Boolean,
+) {
+    val alguma: Boolean get() = canais || filmes || series
+    val temVod: Boolean get() = filmes || series
+}
+
+/**
+ * Tipos sugeridos pelo começo do conteúdo, sem prometer
+ * precisão: Night1 pelo índice declarado, M3U pelo que as
+ * primeiras linhas parecem (grupo/nome/endereço), painel com
+ * os três, guia só canais. A pessoa ajusta antes de importar.
+ */
+fun sugerirTipos(formato: String, trecho: ByteArray): Set<String> {
+    val texto = trecho.toString(Charsets.UTF_8)
+    return when (formato) {
+        FormatoLista.NIGHT1 -> {
+            val declarados = mutableSetOf<String>()
+            texto.lineSequence().forEach { linha ->
+                val limpa = linha.trim().lowercase()
+                val chave = limpa.substringBefore(':').trim()
+                val valor = limpa.substringAfter(':', "").trim()
+                    .toIntOrNull() ?: 0
+                when (chave) {
+                    "canais" -> if (valor > 0) declarados += TiposLista.CANAIS
+                    "filmes" -> if (valor > 0) declarados += TiposLista.FILMES
+                    "series", "séries" ->
+                        if (valor > 0) declarados += TiposLista.SERIES
+                }
+                if (limpa.startsWith("@canal") || limpa.startsWith("@radio")) {
+                    declarados += TiposLista.CANAIS
+                }
+                if (limpa.startsWith("@filme")) declarados += TiposLista.FILMES
+                if (limpa.startsWith("@serie")) declarados += TiposLista.SERIES
+            }
+            declarados.ifEmpty { TiposLista.TODOS }
+        }
+        FormatoLista.M3U -> {
+            val vistos = mutableSetOf<String>()
+            var itens = 0
+            texto.lineSequence().forEach { linha ->
+                val limpa = linha.trim().lowercase()
+                if (limpa.startsWith("#extinf")) {
+                    itens++
+                    when {
+                        limpa.contains("serie") || limpa.contains("série") ||
+                            limpa.contains("temporada") ||
+                            Regex("s\\d{1,2}e\\d{1,3}").containsMatchIn(limpa) ->
+                            vistos += TiposLista.SERIES
+                        limpa.contains("filme") || limpa.contains("movie") ||
+                            limpa.contains("vod") ->
+                            vistos += TiposLista.FILMES
+                        else -> vistos += TiposLista.CANAIS
+                    }
+                } else if (limpa.endsWith(".mp4") || limpa.endsWith(".mkv")) {
+                    if (TiposLista.CANAIS in vistos && itens <= 1) {
+                        vistos -= TiposLista.CANAIS
+                        vistos += TiposLista.FILMES
+                    }
+                }
+            }
+            vistos.ifEmpty { TiposLista.TODOS }
+        }
+        FormatoLista.XMLTV -> setOf(TiposLista.CANAIS)
+        else -> TiposLista.TODOS
+    }
+}
+
+/** Formato detectado + tipos sugeridos pelo conteúdo. */
+data class ResultadoDetector(
+    val formato: String,
+    val tiposSugeridos: Set<String>,
+)
 
 /** Falha do detector já em português, sem endereço nem credencial. */
 class FalhaDetectorException(val frase: String) : Exception(frase)
@@ -156,7 +309,10 @@ object DetectorFormato {
      * Night1, o próprio link é conferido (M3U sem extensão,
      * guia solto). Erro vira frase em português sem endereço.
      */
-    fun detectar(linkBruto: String): String {
+    fun detectar(linkBruto: String): String =
+        detectarCompleto(linkBruto).formato
+
+    fun detectarCompleto(linkBruto: String): ResultadoDetector {
         val link = normalizarLinkLista(linkBruto)
         if (link.isEmpty()) {
             throw FalhaDetectorException(
@@ -166,9 +322,15 @@ object DetectorFormato {
         if (link.startsWith("content:", ignoreCase = true) ||
             link.startsWith("file:", ignoreCase = true)
         ) {
-            return FormatoLista.ARQUIVO
+            return ResultadoDetector(
+                FormatoLista.ARQUIVO, TiposLista.TODOS,
+            )
         }
-        if (ehEnderecoXtream(link)) return FormatoLista.XTREAM
+        if (ehEnderecoXtream(link)) {
+            return ResultadoDetector(
+                FormatoLista.XTREAM, TiposLista.TODOS,
+            )
+        }
 
         val caminho = runCatching { URL(link).path.orEmpty() }
             .getOrDefault("")
@@ -183,14 +345,20 @@ object DetectorFormato {
                     Importador.normalizarBase(link) + "indice.txt",
                 )
                 val formato = detectarPorConteudo(link, trecho)
-                if (formato == FormatoLista.NIGHT1) return formato
+                if (formato == FormatoLista.NIGHT1) {
+                    return ResultadoDetector(
+                        formato, sugerirTipos(formato, trecho),
+                    )
+                }
             } catch (e: Exception) {
                 // Sem índice Night1 aqui: confere o próprio link
                 // abaixo (M3U sem extensão, guia solto).
             }
         }
         return try {
-            detectarPorConteudo(link, baixarComeco(link))
+            val trecho = baixarComeco(link)
+            val formato = detectarPorConteudo(link, trecho)
+            ResultadoDetector(formato, sugerirTipos(formato, trecho))
         } catch (e: Exception) {
             // O índice falhou e o link também: motivo do link,
             // que é o endereço que a pessoa cadastrou.

@@ -87,6 +87,8 @@ import br.night.proto.data.Importador
 import br.night.proto.data.DetectorFormato
 import br.night.proto.data.FalhaDetectorException
 import br.night.proto.data.FormatoLista
+import br.night.proto.data.TiposLista
+import br.night.proto.data.ResultadoDetector
 import br.night.proto.data.resolverEnderecoResolvedores
 import br.night.proto.data.ResultadoImportacao
 import br.night.proto.data.TituloVod
@@ -338,7 +340,9 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
             val resultado = withContext(Dispatchers.IO) {
                 runCatching {
                     CarregadorEpg.carregar(
-                        fontesEpgDoAjuste(estado.ajustes.fontesEpg),
+                        (fontesEpgDoAjuste(estado.ajustes.fontesEpg) +
+                            estado.listas.mapNotNull { it.epgUrl })
+                            .distinct().take(8),
                         java.io.File(contexto.filesDir, "epg-cache"),
                         forcar = forcar,
                     )
@@ -517,14 +521,72 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                         )?.let { aviso ->
                             throw FalhaDetectorException(aviso)
                         }
+                        if (formatoDetectado == FormatoLista.M3U ||
+                            formatoDetectado == FormatoLista.XTREAM
+                        ) {
+                            val r = catalogo.importarExterna(lista) { texto ->
+                                escopoAtualizacaoLista.launch {
+                                    progressoLista.value =
+                                        progressoLista.value +
+                                            (lista.id to texto)
+                                }
+                            }
+                            lista.epgUrl = r.epgUrl ?: lista.epgUrl
+                            lista.contaInfo = r.contaFrase
+                            val partes = mutableListOf<String>()
+                            if (TiposLista.CANAIS in lista.tipos) {
+                                partes += "${formatarNumero(r.canais)} canais"
+                            }
+                            if (TiposLista.FILMES in lista.tipos) {
+                                partes += "${formatarNumero(r.filmes)} filmes"
+                            }
+                            if (TiposLista.SERIES in lista.tipos) {
+                                partes += "${formatarNumero(r.series)} séries"
+                            }
+                            lista.contagem = partes.joinToString(" · ")
+                            lista.tipo = when {
+                                r.canais > 0 && (r.filmes > 0 || r.series > 0) ->
+                                    "mista"
+                                r.canais > 0 -> "canais"
+                                else -> "vod"
+                            }
+                            lista.importadoEm = System.currentTimeMillis()
+                            withContext(Dispatchers.Main) {
+                                canais = withContext(Dispatchers.IO) {
+                                    catalogo.carregarCanaisCache()
+                                } ?: canais
+                                estado.salvar()
+                            }
+                            return@runCatching
+                        }
                         val indice = catalogo.lerIndice(lista.link)
-                        val temCanais = indice.canaisDeclarados != null
-                        val temVod = indice.filmesDeclarados != null ||
-                            indice.seriesDeclaradas != null
-                        check(temCanais || temVod) { "lista sem canais nem filmes/séries" }
+                        // Tipos marcáveis: só etapa ligada E
+                        // declarada baixa/importa (2027-01-02).
+                        val etapas = TiposLista.etapas(
+                            lista.tipos,
+                            temCanais = indice.canaisDeclarados != null,
+                            temFilmes = indice.filmesDeclarados != null,
+                            temSeries = indice.seriesDeclaradas != null,
+                        )
+                        check(
+                            indice.canaisDeclarados != null ||
+                                indice.filmesDeclarados != null ||
+                                indice.seriesDeclaradas != null,
+                        ) { "lista sem canais nem filmes/séries" }
+                        if (!etapas.alguma) {
+                            throw FalhaDetectorException(
+                                "Os tipos escolhidos (" +
+                                    TiposLista.rotuloCombinacao(lista.tipos) +
+                                    ") não estão nesta lista. Ligue outro " +
+                                    "tipo nas opções da lista; nada foi apagado.",
+                            )
+                        }
+                        val temCanais = etapas.canais
+                        val temVod = etapas.temVod
                         val (checkpoint, retomando) =
                             catalogo.prepararAtualizacao(
                                 lista.id, lista.link, indice,
+                                tipos = lista.tipos,
                             ) { texto ->
                                 escopoAtualizacaoLista.launch {
                                     progressoLista.value =
@@ -564,8 +626,15 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
                                 listaId = lista.id,
                                 checkpoint = checkpoint,
                                 retomando = retomando,
+                                importarFilmes = etapas.filmes,
+                                importarSeries = etapas.series,
                             )
-                            contagens += "${formatarNumero(r.filmes)} filmes · ${formatarNumero(r.series)} séries"
+                            if (etapas.filmes) {
+                                contagens += "${formatarNumero(r.filmes)} filmes"
+                            }
+                            if (etapas.series) {
+                                contagens += "${formatarNumero(r.series)} séries"
+                            }
                             lista.versao = r.versao
                         }
                         lista.tipo = when {
@@ -1022,6 +1091,9 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
         if (buscaAberta) {
             BackHandler { buscaAberta = false }
             TelaBusca(
+                tiposVisiveis = estado.listas
+                    .fold(emptySet<String>()) { a, l -> a + l.tipos }
+                    .ifEmpty { TiposLista.TODOS },
                 secaoInicial = secao,
                 canais = canais?.canais.orEmpty(),
                 catalogo = catalogo,
@@ -1040,6 +1112,12 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
         // Configurações mostra a aba na hora, sem reiniciar.
         val abasVisiveis = indicesAbasVisiveis(estado.ajustes.mostrarGuia)
         if (aba !in abasVisiveis) aba = 0
+        // Tipo desligado em todas as listas some da seção,
+        // sem apagar catálogo/favorito/histórico.
+        val secoesVisiveis = TiposLista.secoesVisiveis(
+            estado.listas.map { it.tipos },
+        )
+        if (secao !in secoesVisiveis) secao = secoesVisiveis.first()
         // bump lido para recompor após mutações do estado persistido
         @Suppress("UNUSED_EXPRESSION") bump
 
@@ -1047,6 +1125,7 @@ fun NightProtoApp(sessaoAnterior: SessaoAnterior = SessaoAnterior()) {
         fun ConteudoRaiz() {
             when (aba) {
                 0 -> TelaInicio(
+                    secoesVisiveis = secoesVisiveis,
                     secao = secao,
                     aoSecao = { secao = it },
                     canais = canais,
@@ -1242,6 +1321,7 @@ private fun ItemNavegacao(
 
 @Composable
 private fun TelaInicio(
+    secoesVisiveis: List<Int> = listOf(0, 1, 2),
     secao: Int,
     aoSecao: (Int) -> Unit,
     canais: ResultadoImportacao?,
@@ -1348,16 +1428,17 @@ private fun TelaInicio(
         modifier: Modifier = Modifier,
         compacto: Boolean = false,
     ) {
+        val rotulos = listOf("TV ao vivo", "Filmes", "Séries")
+        val iconesSecao = listOf(Icones.Tv, Icones.Filme, Icones.Serie)
         Segmentado(
-            opcoes = listOf("TV ao vivo", "Filmes", "Séries"),
-            selecionada = secao,
+            opcoes = secoesVisiveis.map { rotulos[it] },
+            selecionada = secoesVisiveis.indexOf(secao).coerceAtLeast(0),
             modifier = modifier,
             compacto = compacto,
-            icones = listOf(Icones.Tv, Icones.Filme, Icones.Serie),
-            // Abrir a tela ou trocar de seção: foco visível na
-            // seção atual; um OK na vizinha troca na hora.
-            solicitarFocoEm = secao,
-        ) { aoSecao(it) }
+            icones = secoesVisiveis.map { iconesSecao[it] },
+            solicitarFocoEm = secoesVisiveis.indexOf(secao)
+                .coerceAtLeast(0),
+        ) { aoSecao(secoesVisiveis[it]) }
     }
 
     // Campo de busca contextual: abre a tela Busca já na seção.
@@ -2142,6 +2223,7 @@ private fun LinhaGuia(
 
 @Composable
 private fun TelaBusca(
+    tiposVisiveis: Set<String> = TiposLista.TODOS,
     secaoInicial: Int,
     canais: List<Canal>,
     catalogo: Catalogo,
@@ -2197,9 +2279,12 @@ private fun TelaBusca(
         }
     }
 
-    val mostrarCanais = filtro == 0 || filtro == 1
-    val mostrarFilmes = filtro == 0 || filtro == 2
-    val mostrarSeries = filtro == 0 || filtro == 3
+    val mostrarCanais = (filtro == 0 || filtro == 1) &&
+        TiposLista.CANAIS in tiposVisiveis
+    val mostrarFilmes = (filtro == 0 || filtro == 2) &&
+        TiposLista.FILMES in tiposVisiveis
+    val mostrarSeries = (filtro == 0 || filtro == 3) &&
+        TiposLista.SERIES in tiposVisiveis
     val totalResultados = (if (mostrarCanais) resultadosCanal.size else 0) +
         (if (mostrarFilmes) totalFilme else 0) +
         (if (mostrarSeries) totalSerie else 0)
@@ -2621,6 +2706,17 @@ internal fun TelaListas(
     var novoNome by remember { mutableStateOf("") }
     var novoLink by remember { mutableStateOf("") }
     var avisoImportar by remember { mutableStateOf<String?>(null) }
+    var deteccaoNova by remember {
+        mutableStateOf<ResultadoDetector?>(null)
+    }
+    var tiposNova by remember { mutableStateOf(TiposLista.TODOS) }
+    var conferindoNova by remember { mutableStateOf(false) }
+    var tiposTocadosNova by remember { mutableStateOf(false) }
+    var modoXtreamNova by remember { mutableStateOf(false) }
+    var novoServidor by remember { mutableStateOf("") }
+    var novoUsuario by remember { mutableStateOf("") }
+    var novaSenha by remember { mutableStateOf("") }
+    val escopoListas = rememberCoroutineScope()
     // Painel aberto: "nova", "opcoes:<id>", "renomear:<id>",
     // "remover:<id>" ou null.
     var painel by remember { mutableStateOf<String?>(null) }
@@ -2719,13 +2815,21 @@ internal fun TelaListas(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        // Formato + contagens: o nome já é o título.
+                        // Formato + tipos + contagens.
                         TextoSecundario(
                             FormatoLista.rotulo(lista.formato) + " · " +
-                                lista.contagem.ifBlank {
+                                TiposLista.rotuloCombinacao(lista.tipos) +
+                                " · " + lista.contagem.ifBlank {
                                     "Ainda não importada"
                                 },
                         )
+                        lista.contaInfo?.let { conta ->
+                            Text(
+                                conta,
+                                color = NightCores.TextoSecundario,
+                                fontSize = 13.sp,
+                            )
+                        }
                         lista.importadoEm?.let { quando ->
                             Text(
                                 "● " + dataRelativaLista(quando),
@@ -2784,6 +2888,17 @@ internal fun TelaListas(
                 titulo = "Importar lista",
                 aoFechar = { painel = null },
             ) {
+                // Tipo no topo, igual ao Night TV: primeira
+                // coisa visível, foco do controle começa aqui.
+                SeletorTiposLista(tiposNova, focoInicial = true) {
+                    tiposNova = it
+                    tiposTocadosNova = true
+                }
+                Segmentado(
+                    opcoes = listOf("Colar link", "Xtream"),
+                    selecionada = if (modoXtreamNova) 1 else 0,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { modoXtreamNova = it == 1 }
                 OutlinedTextField(
                     value = novoNome,
                     onValueChange = { novoNome = it },
@@ -2792,9 +2907,40 @@ internal fun TelaListas(
                     modifier = Modifier.fillMaxWidth()
                         .esconderTecladoAoPerderFoco(),
                 )
-                OutlinedTextField(
+                if (modoXtreamNova) {
+                    OutlinedTextField(
+                        value = novoServidor,
+                        onValueChange = { novoServidor = it },
+                        label = { Text("Servidor") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                            .esconderTecladoAoPerderFoco(),
+                    )
+                    OutlinedTextField(
+                        value = novoUsuario,
+                        onValueChange = { novoUsuario = it },
+                        label = { Text("Usuário") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                            .esconderTecladoAoPerderFoco(),
+                    )
+                    OutlinedTextField(
+                        value = novaSenha,
+                        onValueChange = { novaSenha = it },
+                        label = { Text("Senha") },
+                        singleLine = true,
+                        visualTransformation =
+                            androidx.compose.ui.text.input
+                                .PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                            .esconderTecladoAoPerderFoco(),
+                    )
+                } else OutlinedTextField(
                     value = novoLink,
-                    onValueChange = { novoLink = it; avisoImportar = null },
+                    onValueChange = {
+                        novoLink = it; avisoImportar = null
+                        deteccaoNova = null
+                    },
                     label = { Text("Colar link") },
                     singleLine = true,
                     trailingIcon = {
@@ -2807,6 +2953,7 @@ internal fun TelaListas(
                                         ?.let {
                                             novoLink = it.trim()
                                             avisoImportar = null
+                                            deteccaoNova = null
                                         }
                                 },
                             contentAlignment = Alignment.Center,
@@ -2823,28 +2970,99 @@ internal fun TelaListas(
                         .esconderTecladoAoPerderFoco(),
                 )
                 avisoImportar?.let { TextoSecundario(it) }
-                // Sem interruptor por lista: atualizar
-                // automaticamente é geral, fica nos Ajustes.
+                deteccaoNova?.let { deteccao ->
+                    TextoSecundario(
+                        "Formato: " + FormatoLista.rotulo(deteccao.formato),
+                    )
+                }
                 BotaoPrimario(
-                    "Importar", Modifier.fillMaxWidth(),
+                    when {
+                        conferindoNova -> "Conferindo…"
+                        !modoXtreamNova && deteccaoNova == null ->
+                            "Conferir formato"
+                        else -> "Importar"
+                    },
+                    Modifier.fillMaxWidth(),
                     icone = Icones.Importar, focoInicial = true,
                 ) {
-                    if (novoLink.isBlank()) {
+                    if (modoXtreamNova) {
+                        if (novoServidor.isBlank() ||
+                            novoUsuario.isBlank() || novaSenha.isBlank()
+                        ) {
+                            avisoImportar =
+                                "Preencha servidor, usuário e senha."
+                            return@BotaoPrimario
+                        }
+                    } else if (novoLink.isBlank()) {
                         avisoImportar = "Cole o link da lista antes de importar."
+                        return@BotaoPrimario
+                    }
+                    if (!modoXtreamNova && deteccaoNova == null) {
+                        if (conferindoNova) return@BotaoPrimario
+                        conferindoNova = true
+                        avisoImportar = null
+                        val linkConferir = novoLink.trim()
+                        escopoListas.launch {
+                            val resultado = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    DetectorFormato.detectarCompleto(
+                                        linkConferir,
+                                    )
+                                }
+                            }
+                            conferindoNova = false
+                            resultado.onSuccess { deteccao ->
+                                deteccaoNova = deteccao
+                                if (!tiposTocadosNova) {
+                                    tiposNova = deteccao.tiposSugeridos
+                                }
+                            }.onFailure { falha ->
+                                // Sem detecção: tipos todos e a
+                                // importação tenta de novo nomeando.
+                                deteccaoNova = ResultadoDetector(
+                                    FormatoLista.DESCONHECIDO,
+                                    TiposLista.TODOS,
+                                )
+                                if (!tiposTocadosNova) {
+                                    tiposNova = TiposLista.TODOS
+                                }
+                                avisoImportar =
+                                    (falha as? FalhaDetectorException)
+                                        ?.frase
+                                        ?: "Não consegui conferir o link."
+                            }
+                        }
                         return@BotaoPrimario
                     }
                     val lista = ListaInfo(
                         id = "lista-${System.currentTimeMillis()}",
                         nome = nomeDeLista(novoNome, "desconhecida"),
-                        link = novoLink.trim(),
+                        link = if (modoXtreamNova) {
+                            br.night.proto.data.montarLinkXtream(
+                                novoServidor, novoUsuario, novaSenha,
+                            )
+                        } else {
+                            novoLink.trim()
+                        },
                         tipo = "desconhecida",
-                        formato = FormatoLista.DESCONHECIDO,
+                        formato = if (modoXtreamNova) {
+                            FormatoLista.XTREAM
+                        } else {
+                            deteccaoNova?.formato
+                                ?: FormatoLista.DESCONHECIDO
+                        },
+                        tipos = tiposNova,
                     )
                     estado.listas += lista
                     estado.salvar()
                     novoNome = ""
                     novoLink = ""
                     avisoImportar = null
+                    deteccaoNova = null
+                    tiposNova = TiposLista.TODOS
+                    tiposTocadosNova = false
+                    modoXtreamNova = false
+                    novoServidor = ""; novoUsuario = ""; novaSenha = ""
                     painel = null
                     aoMudar()
                     aoImportar(lista)
@@ -2902,6 +3120,9 @@ internal fun TelaListas(
                         painel = null
                         aoVerConteudo(listaPainel)
                     }
+                    LinhaOpcaoLista(Icones.Listas, "Tipos da lista") {
+                        painel = "tipos:${listaPainel.id}"
+                    }
                     LinhaOpcaoLista(Icones.Editar, "Renomear") {
                         nomeEditado = listaPainel.nome
                         linkEditado = listaPainel.link
@@ -2918,6 +3139,31 @@ internal fun TelaListas(
                             painel = null
                             aoMudar()
                         }
+                    }
+                }
+            painel?.startsWith("tipos:") == true && listaPainel != null ->
+                PainelInferiorLista(
+                    titulo = "Tipos da lista",
+                    aoFechar = { painel = null },
+                ) {
+                    SeletorTiposLista(
+                        listaPainel.tipos, focoInicial = true,
+                    ) { novos ->
+                        listaPainel.tipos = novos
+                        estado.salvar()
+                        aoMudar()
+                    }
+                    TextoSecundario(
+                        "Vale na próxima atualização; desligar não " +
+                            "apaga favorito nem histórico.",
+                    )
+                    BotaoPrimario(
+                        "Atualizar agora", Modifier.fillMaxWidth(),
+                        icone = Icones.Atualizar, focoInicial = true,
+                        habilitado = !progresso.containsKey(listaPainel.id),
+                    ) {
+                        painel = null
+                        aoImportar(listaPainel)
                     }
                 }
             painel?.startsWith("renomear:") == true && listaPainel != null ->
@@ -3098,7 +3344,93 @@ private fun PainelInferiorLista(
     }
 }
 
-/** Linha de opção do painel ⋮ da lista. */
+/**
+ * Tipo da lista igual ao Night TV: preset no topo (Geral, Só
+ * canais, Só filmes, Só séries, Personalizado) e as linhas
+ * Canais/Filmes/Séries editáveis abaixo, em combinação.
+ */
+@Composable
+private fun SeletorTiposLista(
+    tipos: Set<String>,
+    focoInicial: Boolean = false,
+    aoMudar: (Set<String>) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextoSecundario("O que esta lista contém?")
+        val preset = when (tipos) {
+            TiposLista.TODOS -> 0
+            setOf(TiposLista.CANAIS) -> 1
+            setOf(TiposLista.FILMES) -> 2
+            setOf(TiposLista.SERIES) -> 3
+            else -> 4
+        }
+        Segmentado(
+            opcoes = listOf(
+                "Geral", "Só canais", "Só filmes", "Só séries",
+                "Personalizado",
+            ),
+            selecionada = preset,
+            modifier = Modifier.fillMaxWidth(),
+            compacto = true,
+            solicitarFocoEm = if (focoInicial) preset else null,
+        ) { indice ->
+            when (indice) {
+                0 -> aoMudar(TiposLista.TODOS)
+                1 -> aoMudar(setOf(TiposLista.CANAIS))
+                2 -> aoMudar(setOf(TiposLista.FILMES))
+                3 -> aoMudar(setOf(TiposLista.SERIES))
+                else -> Unit // Personalizado: linhas abaixo.
+            }
+        }
+        TiposLista.ORDEM.forEach { tipo ->
+            val ligado = tipo in tipos
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .focoDpad(FormaCard)
+                    .clickable {
+                        aoMudar(TiposLista.alternar(tipos, tipo, !ligado))
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    when (tipo) {
+                        TiposLista.CANAIS -> Icones.Tv
+                        TiposLista.FILMES -> Icones.Filme
+                        else -> Icones.Serie
+                    },
+                    contentDescription = null,
+                    tint = NightCores.Destaque,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    TiposLista.rotulo(tipo),
+                    color = NightCores.Texto,
+                    fontSize = 16.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = ligado,
+                    onCheckedChange = { ligar ->
+                        aoMudar(TiposLista.alternar(tipos, tipo, ligar))
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = NightCores.Fundo,
+                        checkedTrackColor = NightCores.Destaque,
+                    ),
+                )
+            }
+        }
+        TextoSecundario(
+            "Selecionado: " + TiposLista.rotuloCombinacao(tipos),
+        )
+    }
+}
+
+/** Linha de opção do painel da lista. */
 @Composable
 private fun LinhaOpcaoLista(
     icone: androidx.compose.ui.graphics.vector.ImageVector,

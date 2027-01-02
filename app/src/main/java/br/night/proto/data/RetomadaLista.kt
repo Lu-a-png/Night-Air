@@ -106,9 +106,14 @@ data class CheckpointLista(
 }
 
 /** Impressão da lista: mudou versão/contagem/endereço, mudou ela. */
-fun impressaoLista(base: String, indice: IndiceNight1): String {
+fun impressaoLista(
+    base: String,
+    indice: IndiceNight1,
+    tipos: Set<String> = TiposLista.TODOS,
+): String {
     val bruto = listOf(
         base,
+        TiposLista.ORDEM.filter { it in tipos }.joinToString(","),
         indice.versao.orEmpty(),
         indice.canaisDeclarados?.toString().orEmpty(),
         indice.filmesDeclarados?.toString().orEmpty(),

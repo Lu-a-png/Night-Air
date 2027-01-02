@@ -23,6 +23,13 @@ class ListaInfo(
      *  outros são reconhecidos e avisados nesta etapa. Lista
      *  antiga sem o campo nasce night1 — era o único formato. */
     formato: String = FormatoLista.NIGHT1,
+    /** Tipos marcáveis em combinação (TiposLista). Lista
+     *  antiga sem o campo nasce com os três ligados. */
+    tipos: Set<String> = TiposLista.TODOS,
+    /** EPG declarado pela própria lista (M3U/Xtream). */
+    epgUrl: String? = null,
+    /** Estado da conta do painel em português, sem senha. */
+    contaInfo: String? = null,
 ) {
     // Campos observáveis: renomear/atualizar reflete na tela na hora,
     // sem depender de recomposição forçada.
@@ -33,6 +40,9 @@ class ListaInfo(
     var versao by mutableStateOf(versao)
     var importadoEm by mutableStateOf(importadoEm)
     var formato by mutableStateOf(formato)
+    var tipos by mutableStateOf(TiposLista.validar(tipos))
+    var epgUrl by mutableStateOf(epgUrl)
+    var contaInfo by mutableStateOf(contaInfo)
 }
 
 /** Favorito/recente: identidade estável, sem URL de fonte. */
@@ -235,6 +245,11 @@ class Estado(
                         put("versao", l.versao ?: JSONObject.NULL)
                         put("importadoEm", l.importadoEm ?: JSONObject.NULL)
                         put("formato", l.formato)
+                        put("tipos", JSONArray(
+                            TiposLista.ORDEM.filter { it in l.tipos },
+                        ))
+                        put("epgUrl", l.epgUrl ?: JSONObject.NULL)
+                        put("contaInfo", l.contaInfo ?: JSONObject.NULL)
                     })
                 }
             })
@@ -314,6 +329,12 @@ class Estado(
                         } else {
                             FormatoLista.NIGHT1
                         },
+                        // Migração: sem "tipos" nasce com os três.
+                        tipos = lerTiposJson(o.optJSONArray("tipos")),
+                        epgUrl = o.optString("epgUrl")
+                            .takeIf { it.isNotEmpty() && it != "null" },
+                        contaInfo = o.optString("contaInfo")
+                            .takeIf { it.isNotEmpty() && it != "null" },
                     )
                 }
             }
@@ -408,4 +429,12 @@ fun lerItensJson(arr: JSONArray?): List<ItemSalvo> {
         )
     }
     return saida
+}
+
+/** Tipos gravados: ausente/vazio/estranho volta pros três. */
+fun lerTiposJson(arr: JSONArray?): Set<String> {
+    if (arr == null) return TiposLista.TODOS
+    return TiposLista.validar(
+        (0 until arr.length()).map { arr.optString(it) },
+    )
 }

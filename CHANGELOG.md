@@ -5,6 +5,7 @@ A versão mais recente fica no topo.
 
 | Versão | Destaque |
 | --- | --- |
+| [0.2.35](changelog/0.2.35.md) | Tipo da lista no topo e importação M3U e Xtream |
 | [0.2.34](changelog/0.2.34.md) | Formato da lista reconhecido antes de importar |
 | [0.2.33](changelog/0.2.33.md) | Temporário da atualização não prende mais em loop |
 | [0.2.32](changelog/0.2.32.md) | Espaço conferido antes de atualizar e causa certa ao gravar |

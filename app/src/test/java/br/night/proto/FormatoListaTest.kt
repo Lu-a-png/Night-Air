@@ -105,9 +105,8 @@ class FormatoListaTest {
             FormatoLista.XTREAM,
             detectarPorConteudo(link, ByteArray(0)),
         )
-        val aviso = FormatoLista.avisoNaoSuportado(FormatoLista.XTREAM)!!
-        assertFalse(aviso.contains("segredo"))
-        assertFalse(aviso.contains("painel.exemplo"))
+        // Xtream importa desde a 0.2.35: sem aviso, sem vazar.
+        assertNull(FormatoLista.avisoNaoSuportado(FormatoLista.XTREAM))
         val frase = fraseFalhaDetector(IOException("HTTP 403"))
         assertFalse(frase.contains("segredo"))
         assertTrue(frase.contains("403"))
@@ -116,12 +115,16 @@ class FormatoListaTest {
     @Test
     fun avisoSoPraNaoSuportado() {
         assertNull(FormatoLista.avisoNaoSuportado(FormatoLista.NIGHT1))
+        assertNull(FormatoLista.avisoNaoSuportado(FormatoLista.M3U))
+        assertNull(FormatoLista.avisoNaoSuportado(FormatoLista.XTREAM))
         assertTrue(
-            FormatoLista.avisoNaoSuportado(FormatoLista.M3U)!!
+            FormatoLista.avisoNaoSuportado(FormatoLista.XMLTV)!!
                 .contains("próxima etapa"),
         )
         assertTrue(FormatoLista.suportado(FormatoLista.NIGHT1))
-        assertFalse(FormatoLista.suportado(FormatoLista.M3U))
+        assertTrue(FormatoLista.suportado(FormatoLista.M3U))
+        assertTrue(FormatoLista.suportado(FormatoLista.XTREAM))
+        assertFalse(FormatoLista.suportado(FormatoLista.XMLTV))
     }
 
     /** Rede falsa pelo caminho: status, Location e corpo. */
